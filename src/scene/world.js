@@ -1,0 +1,1750 @@
+import * as THREE from 'three';
+
+/**
+ * 确定性伪随机数，保证每次刷新草木花石布局美观且稳定
+ */
+function seededRandom(seed) {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+/**
+ * 园区 6 大中心平滑平台配置（保证每个园区内部与铁路沿线地面平坦舒适，外围温柔起伏）
+ */
+const FLAT_HUBS = [
+  { x: 0, z: 0, r: 21 },       // 萌宠秘密花园
+  { x: 48, z: 2, r: 17 },      // 阳光非洲草原
+  { x: 28, z: -45, r: 16 },    // 翠竹云雾熊猫谷
+  { x: -48, z: 2, r: 17 },     // 温泉湿地与水豚乐园
+  { x: -30, z: -45, r: 16 },   // 极地冰川企鹅湾
+  { x: 0, z: 49, r: 16 },      // 童话森林与鸟语林
+];
+
+export function getTerrainHeight(x, z) {
+  const distCenter = Math.hypot(x, z);
+  if (distCenter > 92) {
+    return -2.4 - (distCenter - 92) * 0.18;
+  }
+
+  // 铁路环线半径 r ≈ 28.5 保持平顺
+  const railFlat = Math.max(0, 1 - Math.abs(distCenter - 28.5) / 4.2);
+
+  let hubFlat = 0;
+  for (const h of FLAT_HUBS) {
+    const d = Math.hypot(x - h.x, z - h.z);
+    if (d < h.r + 6) {
+      const f = THREE.MathUtils.clamp(1 - (d - h.r) / 6, 0, 1);
+      hubFlat = Math.max(hubFlat, f);
+    }
+  }
+
+  // 轻微低多边形丘陵起伏
+  const rawHills =
+    Math.sin(x * 0.065) * Math.cos(z * 0.065) * 1.15 +
+    Math.sin(x * 0.13 + z * 0.09) * 0.42;
+
+  // 岛屿最外缘微隆起作为柔美草坡边界
+  const rimBoost =
+    distCenter > 70 && distCenter <= 88
+      ? Math.sin(((distCenter - 70) / 18) * Math.PI) * 3.2
+      : 0;
+  const coastDrop =
+    distCenter > 85 ? -((distCenter - 85) / 7) * 2.4 : 0;
+
+  const flatness = Math.max(hubFlat, railFlat);
+  return rawHills * (1 - flatness) + rimBoost + coastDrop;
+}
+
+/**
+ * 程序化纹理工厂（手绘石砖地、512×512 花朵软垫、玫瑰抱枕、共享暖金光晕贴图）
+ */
+function createWarmGlowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
+  g.addColorStop(0, 'rgba(255, 248, 212, 1)');
+  g.addColorStop(0.28, 'rgba(255, 218, 128, 0.72)');
+  g.addColorStop(0.62, 'rgba(255, 188, 92, 0.22)');
+  g.addColorStop(1, 'rgba(255, 180, 80, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createBrickCourtyardTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  const rand = seededRandom(8842);
+
+  // 柔和暖沙灰砖缝底色
+  ctx.fillStyle = '#c8baa7';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // 更丰富的暖奶油 / 杏砂 / 暖陶土石砖色块层次
+  const colors = ['#e4d0b8', '#d8c0a5', '#ecddc9', '#cfb79c', '#dec9b2', '#e7d5be', '#d3bca2'];
+  const bw = 64;
+  const bh = 32;
+  let idx = 0;
+  for (let y = 0; y < 512; y += bh) {
+    const off = ((y / bh) % 2) * (bw / 2);
+    for (let x = -bw; x < 512 + bw; x += bw) {
+      const bx = x + off;
+      const col = colors[(idx++ * 7 + Math.floor(rand() * 3)) % colors.length];
+      ctx.fillStyle = col;
+      ctx.fillRect(bx + 2, y + 2, bw - 4, bh - 4);
+
+      // 石砖左上角柔和暖阳微高光 + 右下微暗边，营造手绘绘本石板质感
+      ctx.fillStyle = 'rgba(255, 250, 240, 0.28)';
+      ctx.fillRect(bx + 3, y + 3, bw - 6, 3);
+      ctx.fillStyle = 'rgba(130, 108, 86, 0.12)';
+      ctx.fillRect(bx + 3, y + bh - 5, bw - 6, 2.5);
+
+      ctx.strokeStyle = 'rgba(156, 138, 118, 0.62)';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(bx + 1.5, y + 1.5, bw - 3, bh - 3);
+
+      // 偶发点缀极柔和的小暖苔藓/暖石微斑
+      if (rand() < 0.11) {
+        ctx.fillStyle = 'rgba(148, 174, 120, 0.24)';
+        ctx.beginPath();
+        ctx.arc(bx + 3 + rand() * 8, y + 3 + rand() * 4, 2.4 + rand() * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 细腻暖砂石微粒质感
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,252,245,0.08)' : 'rgba(116,96,76,0.06)';
+    ctx.fillRect(rand() * 512, rand() * 512, 2.5, 2.5);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createFloralCushionTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+
+  // 柔和奶白棉麻绗缝软垫底色 + 中心微微暖晕
+  const bg = ctx.createRadialGradient(256, 256, 20, 256, 256, 256);
+  bg.addColorStop(0, '#fbf5ea');
+  bg.addColorStop(0.75, '#f4ebdc');
+  bg.addColorStop(1, '#eadcc9');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // 细密柔和菱形绗缝针脚线
+  ctx.strokeStyle = 'rgba(196, 176, 154, 0.24)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([5, 5]);
+  for (let k = -512; k < 1024; k += 64) {
+    ctx.beginPath();
+    ctx.moveTo(k, 0);
+    ctx.lineTo(k + 512, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(k, 512);
+    ctx.lineTo(k + 512, 0);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // 精致柔和的田园小雏菊 & 粉杏花朵印花（呼应咪咪真实花朵床单）
+  const petalPalettes = [
+    ['#e6d8cc', '#d4b496'],
+    ['#f0d4dc', '#e4b39c'],
+    ['#dfe0d1', '#cfb898'],
+  ];
+  let flowerIdx = 0;
+  for (let y = 36; y < 512; y += 78) {
+    for (let x = 36; x < 512; x += 78) {
+      const [pCol, cCol] = petalPalettes[flowerIdx++ % petalPalettes.length];
+      ctx.save();
+      ctx.translate(x + ((Math.floor(y / 78) % 2) * 32), y);
+      for (let i = 0; i < 6; i++) {
+        ctx.rotate(Math.PI / 3);
+        ctx.fillStyle = pCol;
+        ctx.beginPath();
+        ctx.ellipse(0, 14, 7.5, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = cCol;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 外缘一圈精致花边细线环
+  ctx.strokeStyle = 'rgba(222, 186, 176, 0.55)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(256, 256, 232, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createRosePillowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#1b222c';
+  ctx.fillRect(0, 0, 256, 128);
+
+  const centers = [[64, 64], [192, 64]];
+  ctx.strokeStyle = '#6cc4e0';
+  ctx.lineWidth = 4;
+  for (const [cx, cy] of centers) {
+    for (let r = 10; r <= 44; r += 11) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0.2, Math.PI * 1.85);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * 构建整个 3D 梦幻动物园世界
+ */
+export function buildZooWorld(scene) {
+  const worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
+  const rand = seededRandom(20260520);
+  const nightLampBulbs = [];
+  const nightPointLights = [];
+  const sharedGlowTex = createWarmGlowTexture();
+  const stringLightGlowMat = new THREE.SpriteMaterial({
+    map: sharedGlowTex,
+    color: '#ffdb8a',
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+  const animatedProps = {
+    waterMeshes: [],
+    steamPuffs: [],
+    butterflies: [],
+    balloons: [],
+    clouds: [],
+    auroraMesh: null,
+    stringLightGlows: [],
+    sunMotes: null,
+    sunMotesMeta: [],
+    sunMotesMat: null,
+  };
+
+  // =========================================================================
+  // 1. 地形与周围梦幻海面
+  // =========================================================================
+  const terrainGeo = new THREE.PlaneGeometry(210, 210, 120, 120);
+  terrainGeo.rotateX(-Math.PI / 2);
+
+  const posAttr = terrainGeo.attributes.position;
+  const colors = new Float32Array(posAttr.count * 3);
+
+  const colMeadow = new THREE.Color('#8fd175');
+  const colSavanna = new THREE.Color('#dfbe6f');
+  const colPanda = new THREE.Color('#64ab6b');
+  const colPolar = new THREE.Color('#eef7fc');
+  const colWetland = new THREE.Color('#77b978');
+  const colForest = new THREE.Color('#97d87c');
+  const colSand = new THREE.Color('#e8d5a8');
+  const tmpColor = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const z = posAttr.getZ(i);
+    const y = getTerrainHeight(x, z);
+    posAttr.setY(i, y);
+
+    tmpColor.copy(colMeadow);
+
+    // 混合 5 大主题园区地表色彩
+    const blendHub = (hx, hz, radius, targetCol) => {
+      const d = Math.hypot(x - hx, z - hz);
+      const t = THREE.MathUtils.clamp(1 - (d - radius * 0.55) / (radius * 0.9), 0, 1);
+      if (t > 0) tmpColor.lerp(targetCol, t * t * (3 - 2 * t));
+    };
+
+    blendHub(48, 2, 23, colSavanna);
+    blendHub(28, -45, 22, colPanda);
+    blendHub(-30, -45, 23, colPolar);
+    blendHub(-48, 2, 22, colWetland);
+    blendHub(0, 49, 22, colForest);
+
+    // 海岸边缘沙滩色
+    const distC = Math.hypot(x, z);
+    if (distC > 82) {
+      const sandT = THREE.MathUtils.clamp((distC - 82) / 7, 0, 1);
+      tmpColor.lerp(colSand, sandT);
+    }
+
+    // 轻微手绘明暗起伏
+    const shade = 0.95 + Math.sin(x * 0.17) * Math.cos(z * 0.17) * 0.045;
+    colors[i * 3] = tmpColor.r * shade;
+    colors[i * 3 + 1] = tmpColor.g * shade;
+    colors[i * 3 + 2] = tmpColor.b * shade;
+  }
+
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  terrainGeo.computeVertexNormals();
+
+  const terrainMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0.0,
+    flatShading: true,
+  });
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  terrainMesh.receiveShadow = true;
+  worldGroup.add(terrainMesh);
+
+  // 外围梦幻浅蓝海面
+  const oceanGeo = new THREE.CircleGeometry(280, 48);
+  oceanGeo.rotateX(-Math.PI / 2);
+  const oceanMat = new THREE.MeshStandardMaterial({
+    color: '#7cd4e8',
+    roughness: 0.25,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+  oceanMesh.position.y = -1.65;
+  worldGroup.add(oceanMesh);
+  animatedProps.waterMeshes.push(oceanMesh);
+
+  // =========================================================================
+  // 2. C 位核心：「专属萌宠秘密花园」
+  // =========================================================================
+  buildSecretGarden(worldGroup, nightLampBulbs, nightPointLights, animatedProps, stringLightGlowMat, sharedGlowTex);
+
+  // =========================================================================
+  // 3. 通往 5 大园区的温馨石板/木栈道与暖黄路灯
+  // =========================================================================
+  buildPathwaysAndLamps(worldGroup, nightLampBulbs, nightPointLights);
+
+  // =========================================================================
+  // 4. 5 大主题生态园区地标建筑与水体
+  // =========================================================================
+  buildSavannaZone(worldGroup, animatedProps);
+  buildPandaValleyZone(worldGroup, nightLampBulbs, animatedProps);
+  buildOnsenWetlandZone(worldGroup, nightLampBulbs, animatedProps);
+  buildPolarBayZone(worldGroup, animatedProps);
+  buildFairyForestZone(worldGroup, animatedProps);
+
+  // =========================================================================
+  // 5. InstancedMesh 高性能草木花丛 + 竹林 + 云朵
+  // =========================================================================
+  buildInstancedFoliage(worldGroup, rand);
+  buildFloatingClouds(worldGroup, animatedProps, rand);
+
+  return {
+    worldGroup,
+    nightLampBulbs,
+    nightPointLights,
+    stringLightGlowMat,
+    animatedProps,
+    update(elapsed, delta) {
+      // 水面轻柔呼吸波动
+      for (let i = 0; i < animatedProps.waterMeshes.length; i++) {
+        const w = animatedProps.waterMeshes[i];
+        w.position.y = w.userData.baseY ?? w.position.y;
+        if (w.userData.baseY === undefined) w.userData.baseY = w.position.y;
+        w.position.y = w.userData.baseY + Math.sin(elapsed * 1.6 + i) * 0.035;
+      }
+
+      // 温泉上升白雾气团
+      for (const puff of animatedProps.steamPuffs) {
+        const t = (elapsed * puff.userData.speed + puff.userData.phase) % 1;
+        puff.position.y = puff.userData.baseY + t * 2.5;
+        puff.position.x = puff.userData.baseX + Math.sin(elapsed * 1.2 + puff.userData.phase * 6) * 0.25;
+        const s = 0.35 + Math.sin(t * Math.PI) * 0.85;
+        puff.scale.setScalar(s);
+        puff.material.opacity = Math.sin(t * Math.PI) * 0.45;
+      }
+
+      // 秘密花园外围花环上翩翩起舞的蝴蝶群（严格保持在中心区与特写镜头外围，杜绝贴镜头穿帮）
+      for (const b of animatedProps.butterflies) {
+        const a = elapsed * b.userData.speed + b.userData.phase;
+        let bx = b.userData.cx + Math.cos(a) * b.userData.rx;
+        let bz = b.userData.cz + Math.sin(a * 1.25) * b.userData.rz;
+        const rFromCenter = Math.hypot(bx, bz);
+        if (rFromCenter < 9.8) {
+          const push = 9.8 / Math.max(0.01, rFromCenter);
+          bx *= push;
+          bz *= push;
+        }
+        b.position.x = bx;
+        b.position.z = bz;
+        b.position.y = b.userData.by + Math.sin(elapsed * 3.2 + b.userData.phase) * 0.28;
+        b.rotation.y = -a + Math.PI / 2;
+        const flap = Math.sin(elapsed * 16 + b.userData.phase) * 0.7;
+        b.userData.leftWing.rotation.z = flap;
+        b.userData.rightWing.rotation.z = -flap;
+      }
+
+      // 童话森林上方彩色热气球缓缓漂浮
+      for (const balloon of animatedProps.balloons) {
+        const a = elapsed * balloon.userData.speed + balloon.userData.phase;
+        balloon.position.x = balloon.userData.cx + Math.cos(a) * balloon.userData.radius;
+        balloon.position.z = balloon.userData.cz + Math.sin(a) * balloon.userData.radius;
+        balloon.position.y = balloon.userData.by + Math.sin(elapsed * 0.7 + balloon.userData.phase) * 1.1;
+        balloon.rotation.y = Math.sin(elapsed * 0.3 + balloon.userData.phase) * 0.25;
+      }
+
+      // 缓缓飘动的白云
+      for (const cloud of animatedProps.clouds) {
+        cloud.position.x += delta * cloud.userData.speed;
+        if (cloud.position.x > 115) cloud.position.x = -115;
+      }
+
+      // 秘密花园上空轻缓漂浮、温柔闪烁的“吉卜力阳光微尘”
+      if (animatedProps.sunMotes && animatedProps.sunMotesMeta.length) {
+        const arr = animatedProps.sunMotes.geometry.attributes.position.array;
+        const meta = animatedProps.sunMotesMeta;
+        for (let i = 0; i < meta.length; i++) {
+          const m = meta[i];
+          arr[i * 3] = m.bx + Math.sin(elapsed * m.speed + m.phase) * m.driftR;
+          arr[i * 3 + 1] = m.by + Math.sin(elapsed * (m.speed * 0.72) + m.phase * 1.4) * 0.42;
+          arr[i * 3 + 2] = m.bz + Math.cos(elapsed * (m.speed * 0.85) + m.phase) * m.driftR;
+        }
+        animatedProps.sunMotes.geometry.attributes.position.needsUpdate = true;
+      }
+
+      // 极地夜晚极光着色器时间更新
+      if (animatedProps.auroraMesh && animatedProps.auroraMesh.material.uniforms) {
+        animatedProps.auroraMesh.material.uniforms.uTime.value = elapsed;
+      }
+    },
+  };
+}
+
+// ===========================================================================
+// C 位核心：专属萌宠秘密花园
+// ===========================================================================
+function buildSecretGarden(parent, nightLampBulbs, nightPointLights, animatedProps, stringLightGlowMat, sharedGlowTex) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  // 1. 温暖石砖小院圆形广场（顶面精准对齐 y=0.002，令角色脚底接触阴影与小猪拖鞋稳稳落地不穿地）
+  const brickTex = createBrickCourtyardTexture();
+  const plazaGeo = new THREE.CylinderGeometry(11.2, 11.4, 0.14, 40);
+  const plazaMat = new THREE.MeshStandardMaterial({
+    map: brickTex,
+    roughness: 0.9,
+  });
+  const plaza = new THREE.Mesh(plazaGeo, plazaMat);
+  plaza.position.y = -0.068;
+  plaza.receiveShadow = true;
+  g.add(plaza);
+
+  // 周围柔美圆卵石边框
+  const borderMat = new THREE.MeshStandardMaterial({ color: '#ede3d2', roughness: 0.85 });
+  for (let i = 0; i < 36; i++) {
+    const ang = (i / 36) * Math.PI * 2;
+    // 留出东南西北主通道口
+    const deg = (ang * 180) / Math.PI;
+    if (Math.abs(deg - 90) < 16 || Math.abs(deg - 270) < 16 || Math.abs(deg) < 14 || Math.abs(deg - 180) < 14) {
+      continue;
+    }
+    const stone = new THREE.Mesh(new THREE.SphereGeometry(0.4, 10, 8), borderMat);
+    stone.scale.set(1.22, 0.46, 0.92);
+    stone.position.set(Math.cos(ang) * 11.3, 0.08, Math.sin(ang) * 11.3);
+    stone.rotation.y = ang;
+    stone.receiveShadow = true;
+    stone.castShadow = true;
+    g.add(stone);
+  }
+
+  // 2. 西北侧温馨浪漫木质花藤长椅（点缀小园长 Yao 的秘密花园！）
+  const gardenBench = buildGardenBench();
+  gardenBench.position.set(-5.8, 0.01, -4.6);
+  gardenBench.rotation.y = 0.55;
+  g.add(gardenBench);
+
+  // 3. 东北侧樱花小花坛（与西侧花垫、东侧大树形成紧凑温馨的半圆形构图）
+  const gardenSakuraRight = createGhibliTree(1.15, '#f9b7c8');
+  gardenSakuraRight.position.set(5.4, 0, -5.2);
+  g.add(gardenSakuraRight);
+
+  // 4. 精致花朵软垫猫窝 + 外圈柔和花瓣滚边 + 柔圆玫瑰抱枕（咪咪专属小窝，紧邻 Yao 身边！）
+  const cushionGroup = new THREE.Group();
+  cushionGroup.position.set(-4.0, 0.005, -0.4);
+  cushionGroup.rotation.y = 0.65;
+  g.add(cushionGroup);
+
+  const floralTex = createFloralCushionTexture();
+  const cushionMat = new THREE.MeshPhysicalMaterial({
+    map: floralTex,
+    roughness: 0.92,
+    sheen: 0.55,
+    sheenRoughness: 0.72,
+    sheenColor: new THREE.Color('#fff5eb'),
+  });
+  const matMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.28, 0.16, 32), cushionMat);
+  matMesh.position.y = 0.08;
+  matMesh.receiveShadow = true;
+  matMesh.castShadow = true;
+  cushionGroup.add(matMesh);
+
+  // 软垫外圈暖杏粉滚边压线 + 24 朵柔和花瓣荷叶滚边装饰
+  const pipingMat = new THREE.MeshPhysicalMaterial({
+    color: '#f2d5cf',
+    roughness: 0.86,
+    sheen: 0.6,
+    sheenRoughness: 0.7,
+    sheenColor: new THREE.Color('#fff4ef'),
+  });
+  const piping = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.032, 10, 36), pipingMat);
+  piping.rotation.x = Math.PI / 2;
+  piping.position.y = 0.155;
+  piping.receiveShadow = true;
+  cushionGroup.add(piping);
+
+  const petalEdgeA = new THREE.MeshStandardMaterial({ color: '#fff7ee', roughness: 0.9 });
+  const petalEdgeB = new THREE.MeshStandardMaterial({ color: '#fce8ec', roughness: 0.9 });
+  const petalGeo = new THREE.SphereGeometry(0.115, 10, 8);
+  for (let i = 0; i < 24; i++) {
+    const ang = (i / 24) * Math.PI * 2;
+    const puff = new THREE.Mesh(petalGeo, i % 2 === 0 ? petalEdgeA : petalEdgeB);
+    puff.position.set(Math.cos(ang) * 1.22, 0.085, Math.sin(ang) * 1.22);
+    puff.scale.set(1.15, 0.65, 1.05);
+    puff.rotation.y = -ang;
+    puff.receiveShadow = true;
+    puff.castShadow = true;
+    cushionGroup.add(puff);
+  }
+
+  const roseTex = createRosePillowTexture();
+  const rosePillow = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.22, 0.88, 10, 16),
+    new THREE.MeshPhysicalMaterial({
+      map: roseTex,
+      roughness: 0.86,
+      sheen: 0.45,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color('#7ca8c4'),
+    })
+  );
+  rosePillow.position.set(0, 0.3, -0.7);
+  rosePillow.rotation.set(-0.2, 0, Math.PI / 2);
+  rosePillow.scale.set(0.95, 1.0, 0.78);
+  rosePillow.castShadow = true;
+  rosePillow.receiveShadow = true;
+  cushionGroup.add(rosePillow);
+
+  // 5. 大树草坪（小黑专属大树树荫，收拢至花园东侧营造紧凑温馨氛围，高度精准贴合接触阴影）
+  const treePatch = new THREE.Mesh(
+    new THREE.CircleGeometry(3.1, 24),
+    new THREE.MeshStandardMaterial({ color: '#7fc666', roughness: 0.95 })
+  );
+  treePatch.rotation.x = -Math.PI / 2;
+  treePatch.position.set(5.0, 0.008, -1.2);
+  treePatch.receiveShadow = true;
+  g.add(treePatch);
+
+  const heroTree = createGhibliTree(1.48, '#68b85c');
+  heroTree.position.set(6.2, 0, -1.7);
+  g.add(heroTree);
+
+  // 花园西侧樱花树点缀
+  const gardenSakura = createGhibliTree(1.22, '#f9b7c8');
+  gardenSakura.position.set(-8.0, 0, -2.2);
+  g.add(gardenSakura);
+
+  // 6. 秘密花园暖色串灯、木柱 + 共享轻量 Sprite 暖金辉光（零额外 PointLight）
+  const postMat = new THREE.MeshStandardMaterial({ color: '#8d6242', roughness: 0.88 });
+  const wireMat = new THREE.MeshStandardMaterial({ color: '#473c35', roughness: 0.9 });
+  const postCoords = [
+    [-9.2, -7.2],
+    [0, -10.5],
+    [9.2, -7.2],
+    [10.2, 2.2],
+    [7.2, 9.6],
+    [-7.2, 9.6],
+    [-10.2, 2.2],
+  ];
+  const postTops = postCoords.map(([px, pz]) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 3.2, 10), postMat);
+    post.position.set(px, 1.6, pz);
+    post.castShadow = true;
+    g.add(post);
+    return new THREE.Vector3(px, 3.05, pz);
+  });
+
+  const bulbGeo = new THREE.SphereGeometry(0.11, 10, 8);
+  for (let i = 0; i < postTops.length; i++) {
+    const a = postTops[i];
+    const b = postTops[(i + 1) % postTops.length];
+    const mid = a.clone().lerp(b, 0.5);
+    mid.y -= 0.72;
+    const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.02, 5, false), wireMat);
+    g.add(tube);
+
+    const bulbCount = 6;
+    for (let j = 1; j < bulbCount; j++) {
+      const pt = curve.getPoint(j / bulbCount);
+      const bMat = new THREE.MeshStandardMaterial({
+        color: '#fff6d1',
+        emissive: '#ffbe55',
+        emissiveIntensity: 0.45,
+        roughness: 0.25,
+      });
+      const bulb = new THREE.Mesh(bulbGeo, bMat);
+      bulb.position.copy(pt);
+      bulb.position.y -= 0.08;
+      g.add(bulb);
+      nightLampBulbs.push(bMat);
+
+      // 每颗小灯泡叠加一层共享轻量暖金光晕 Sprite（白天微弱温暖，黄昏/夜晚自动增强）
+      const glow = new THREE.Sprite(stringLightGlowMat);
+      glow.position.copy(bulb.position);
+      glow.scale.setScalar(0.76);
+      g.add(glow);
+      animatedProps.stringLightGlows.push(glow);
+    }
+  }
+
+  // 秘密花园上空 52 颗缓慢漂浮、轻轻闪烁的暖金色“吉卜力阳光微尘”（单 DrawCall Points，避开镜头贴脸穿帮）
+  const moteRand = seededRandom(99412);
+  const moteCount = 52;
+  const motePositions = new Float32Array(moteCount * 3);
+  for (let i = 0; i < moteCount; i++) {
+    const ang = moteRand() * Math.PI * 2;
+    const dist = 3.2 + moteRand() * 10.6;
+    const bx = Math.cos(ang) * dist;
+    const bz = Math.sin(ang) * dist;
+    const by = 1.75 + moteRand() * 3.6;
+    motePositions[i * 3] = bx;
+    motePositions[i * 3 + 1] = by;
+    motePositions[i * 3 + 2] = bz;
+    animatedProps.sunMotesMeta.push({
+      bx,
+      by,
+      bz,
+      phase: moteRand() * Math.PI * 2,
+      speed: 0.28 + moteRand() * 0.34,
+      driftR: 0.35 + moteRand() * 0.55,
+    });
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+  const moteMat = new THREE.PointsMaterial({
+    color: '#ffeaa8',
+    map: sharedGlowTex,
+    size: 0.28,
+    transparent: true,
+    opacity: 0.52,
+    alphaTest: 0.01,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const sunMotes = new THREE.Points(moteGeo, moteMat);
+  g.add(sunMotes);
+  animatedProps.sunMotes = sunMotes;
+  animatedProps.sunMotesMat = moteMat;
+
+  // 中央花园柔和暖光（夜晚自动增强，营造吉卜力暖灯花园氛围）
+  const gardenGlow = new THREE.PointLight('#ffd28a', 0.2, 38, 1.25);
+  gardenGlow.position.set(0, 5.2, 0);
+  g.add(gardenGlow);
+  nightPointLights.push({ light: gardenGlow, dayIntensity: 0.15, nightIntensity: 5.8 });
+
+  // 7. 秘密花园入口拱门与可爱木头指示牌
+  const arch = buildGardenArch();
+  arch.position.set(0, 0, 12.2);
+  g.add(arch);
+
+  const signpost = buildSignpost();
+  signpost.position.set(3.4, 0, 11.4);
+  signpost.rotation.y = -0.3;
+  g.add(signpost);
+
+  // 8. 围着秘密花园外围花坛飞舞的 10 只彩色蝴蝶（外圈半径 r=11.8，避开 Yao 与宠物特写镜头）
+  const butterflyColors = ['#ffd166', '#ff9eb5', '#90dbf4', '#cdb4db', '#fff3b0'];
+  const wingGeo = new THREE.CircleGeometry(0.14, 6);
+  for (let i = 0; i < 10; i++) {
+    const bf = new THREE.Group();
+    const wMat = new THREE.MeshStandardMaterial({
+      color: butterflyColors[i % butterflyColors.length],
+      side: THREE.DoubleSide,
+      roughness: 0.4,
+      emissive: butterflyColors[i % butterflyColors.length],
+      emissiveIntensity: 0.15,
+    });
+    const lw = new THREE.Mesh(wingGeo, wMat);
+    lw.position.x = -0.1;
+    const rw = new THREE.Mesh(wingGeo, wMat);
+    rw.position.x = 0.1;
+    bf.add(lw, rw);
+
+    const ang = (i / 10) * Math.PI * 2 + 0.25;
+    bf.userData = {
+      cx: Math.cos(ang) * 12.2,
+      cz: Math.sin(ang) * 12.2,
+      rx: 1.2 + (i % 3) * 0.35,
+      rz: 1.1 + ((i + 1) % 3) * 0.35,
+      by: 1.7 + (i % 4) * 0.32,
+      speed: 0.62 + (i % 4) * 0.12,
+      phase: i * 1.17,
+      leftWing: lw,
+      rightWing: rw,
+    };
+    g.add(bf);
+    animatedProps.butterflies.push(bf);
+  }
+}
+
+function buildGardenBench() {
+  const g = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: '#c48f60', roughness: 0.84 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: '#4c5258', roughness: 0.55, metalness: 0.4 });
+  const cushionMat = new THREE.MeshStandardMaterial({ color: '#f8ccd6', roughness: 0.9 });
+
+  // 长椅座板与靠背
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 0.72), woodMat);
+  seat.position.set(0, 0.56, 0);
+  seat.castShadow = true;
+  seat.receiveShadow = true;
+  g.add(seat);
+
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 0.56), cushionMat);
+  pad.position.set(0, 0.66, 0.02);
+  g.add(pad);
+
+  const back1 = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.1), woodMat);
+  back1.position.set(0, 1.05, -0.34);
+  back1.rotation.x = -0.15;
+  back1.castShadow = true;
+  const back2 = back1.clone();
+  back2.position.set(0, 1.32, -0.38);
+  g.add(back1, back2);
+
+  // 复古雕花侧腿与扶手
+  [-1.12, 1.12].forEach((x) => {
+    const legF = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.58, 0.1), ironMat);
+    legF.position.set(x, 0.29, 0.26);
+    const legB = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.38, 0.1), ironMat);
+    legB.position.set(x, 0.69, -0.3);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.66), woodMat);
+    arm.position.set(x, 0.84, 0);
+    g.add(legF, legB, arm);
+  });
+
+  // 长椅旁点缀两盆柔圆蓬松粉色绣球小花盆
+  const potMat = new THREE.MeshStandardMaterial({ color: '#e6b89c', roughness: 0.85 });
+  const bloomMat = new THREE.MeshStandardMaterial({ color: '#ffb5c8', roughness: 0.76 });
+  const bloomTopMat = new THREE.MeshStandardMaterial({ color: '#ffe1eb', roughness: 0.74 });
+  [-1.65, 1.65].forEach((x) => {
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.34, 12), potMat);
+    pot.position.set(x, 0.17, 0.1);
+    const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 10), bloomMat);
+    bloom.position.set(x, 0.46, 0.1);
+    bloom.scale.set(1.08, 0.88, 1.05);
+    const bloomTop = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 8), bloomTopMat);
+    bloomTop.position.set(x + 0.06, 0.58, 0.12);
+    g.add(pot, bloom, bloomTop);
+  });
+
+  return g;
+}
+
+function buildGardenArch() {
+  const g = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: '#9c6e46', roughness: 0.85 });
+  const creamMat = new THREE.MeshStandardMaterial({ color: '#fff8ec', roughness: 0.8 });
+
+  [-2.2, 2.2].forEach((x) => {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 3.8, 8), woodMat);
+    pillar.position.set(x, 1.9, 0);
+    pillar.castShadow = true;
+    g.add(pillar);
+  });
+
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.34, 0.36), woodMat);
+  beam.position.set(0, 3.85, 0);
+  beam.castShadow = true;
+  g.add(beam);
+
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 512;
+  signCanvas.height = 128;
+  const sctx = signCanvas.getContext('2d');
+  sctx.fillStyle = '#fff8ec';
+  sctx.fillRect(0, 0, 512, 128);
+  sctx.strokeStyle = '#d9b589';
+  sctx.lineWidth = 8;
+  sctx.strokeRect(8, 8, 496, 112);
+  sctx.fillStyle = '#6b472b';
+  sctx.font = 'bold 42px "PingFang SC", "Microsoft YaHei", sans-serif';
+  sctx.textAlign = 'center';
+  sctx.textBaseline = 'middle';
+  sctx.fillText('🐾 萌宠秘密花园 🌸', 256, 52);
+  sctx.fillStyle = '#a87d56';
+  sctx.font = 'bold 22px Georgia, serif';
+  sctx.fillText("Yao's Secret Garden", 256, 95);
+  const signTex = new THREE.CanvasTexture(signCanvas);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  const signMaterials = [
+    creamMat,
+    creamMat,
+    creamMat,
+    creamMat,
+    new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.72 }),
+    new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.72 }),
+  ];
+  const signBoard = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.82, 0.14), signMaterials);
+  signBoard.position.set(0, 3.72, 0.22);
+  signBoard.castShadow = true;
+  g.add(signBoard);
+
+  // 拱门柔和云朵花藤点缀
+  const vineColors = ['#79c267', '#ffb5c5', '#ffe58f'];
+  for (let i = 0; i < 12; i++) {
+    const puff = new THREE.Mesh(
+      new THREE.SphereGeometry(0.23, 12, 10),
+      new THREE.MeshStandardMaterial({ color: vineColors[i % 3], roughness: 0.82 })
+    );
+    const t = i / 11;
+    puff.position.set(-2.3 + t * 4.6, 4.05 + Math.sin(t * Math.PI) * 0.28, 0.15);
+    puff.scale.set(1.12, 0.88, 1.0);
+    g.add(puff);
+  }
+  return g;
+}
+
+function buildSignpost() {
+  const g = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: '#8f633e', roughness: 0.9 });
+  const boardMat = new THREE.MeshStandardMaterial({ color: '#f3d8ae', roughness: 0.85 });
+
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.3, 7), woodMat);
+  pole.position.y = 1.15;
+  pole.castShadow = true;
+  g.add(pole);
+
+  [
+    { y: 1.95, ry: 0.3 },
+    { y: 1.62, ry: -0.6 },
+    { y: 1.3, ry: 1.0 },
+  ].forEach((b) => {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.24, 0.08), boardMat);
+    arm.position.set(0.32 * Math.cos(b.ry), b.y, -0.32 * Math.sin(b.ry));
+    arm.rotation.y = b.ry;
+    arm.castShadow = true;
+    g.add(arm);
+  });
+  return g;
+}
+
+// ===========================================================================
+// 3. 通往 5 大园区的石板小路、木栅栏与暖黄复古路灯
+// ===========================================================================
+function buildPathwaysAndLamps(parent, nightLampBulbs, nightPointLights) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  const stoneMat = new THREE.MeshStandardMaterial({ color: '#e5d8c3', roughness: 0.92, flatShading: true });
+  const destinations = [
+    [40, 2],
+    [24, -36],
+    [-25, -36],
+    [-39, 2],
+    [0, 39],
+  ];
+
+  const stoneGeo = new THREE.CylinderGeometry(0.95, 1.05, 0.1, 8);
+  destinations.forEach(([tx, tz], routeIdx) => {
+    const len = Math.hypot(tx, tz);
+    const steps = Math.floor((len - 12) / 2.2);
+    for (let i = 0; i <= steps; i++) {
+      const f = (12 + i * 2.2) / len;
+      const sway = Math.sin(f * Math.PI * 2 + routeIdx) * 1.4;
+      const nx = -tz / len;
+      const nz = tx / len;
+      const px = tx * f + nx * sway;
+      const pz = tz * f + nz * sway;
+      const py = getTerrainHeight(px, pz);
+
+      const st = new THREE.Mesh(stoneGeo, stoneMat);
+      st.position.set(px, py + 0.03, pz);
+      st.scale.set(0.85 + (i % 2) * 0.22, 1, 0.78 + ((i + 1) % 2) * 0.18);
+      st.rotation.y = i * 0.8;
+      st.receiveShadow = true;
+      g.add(st);
+
+      // 每隔一段路立一盏可爱暖黄路灯
+      if (i === 3 || i === Math.floor(steps * 0.75)) {
+        const lamp = buildStreetLamp(nightLampBulbs, nightPointLights, i === 3);
+        const lx = px + nx * 2.4;
+        const lz = pz + nz * 2.4;
+        lamp.position.set(lx, getTerrainHeight(lx, lz), lz);
+        g.add(lamp);
+      }
+    }
+  });
+
+  // 秘密花园外圈装饰木栅栏段
+  const fenceMat = new THREE.MeshStandardMaterial({ color: '#b5875a', roughness: 0.88 });
+  for (let i = 0; i < 24; i++) {
+    const ang = (i / 24) * Math.PI * 2;
+    // 避开 5 条放射路径口
+    let nearPath = false;
+    for (const [tx, tz] of destinations) {
+      const pAng = Math.atan2(tz, tx);
+      const diff = Math.abs(Math.atan2(Math.sin(ang - pAng), Math.cos(ang - pAng)));
+      if (diff < 0.25) nearPath = true;
+    }
+    if (nearPath) continue;
+
+    const r = 15.8;
+    const fx = Math.cos(ang) * r;
+    const fz = Math.sin(ang) * r;
+    const fy = getTerrainHeight(fx, fz);
+
+    const fenceSeg = new THREE.Group();
+    fenceSeg.position.set(fx, fy, fz);
+    fenceSeg.rotation.y = -ang + Math.PI / 2;
+
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.05, 0.18), fenceMat);
+    p1.position.set(-0.9, 0.52, 0);
+    const p2 = p1.clone();
+    p2.position.x = 0.9;
+    const rail1 = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.09), fenceMat);
+    rail1.position.set(0, 0.78, 0);
+    const rail2 = rail1.clone();
+    rail2.position.y = 0.38;
+    fenceSeg.add(p1, p2, rail1, rail2);
+    g.add(fenceSeg);
+  }
+}
+
+function buildStreetLamp(nightLampBulbs, nightPointLights, addRealLight = false) {
+  const g = new THREE.Group();
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#454b52', roughness: 0.6, metalness: 0.3 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 3.6, 8), poleMat);
+  pole.position.y = 1.8;
+  pole.castShadow = true;
+  g.add(pole);
+
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.28, 6), poleMat);
+  cap.position.y = 3.92;
+  g.add(cap);
+
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: '#fff4ce',
+    emissive: '#ffb84d',
+    emissiveIntensity: 0.35,
+    roughness: 0.2,
+  });
+  const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), bulbMat);
+  lantern.position.y = 3.62;
+  g.add(lantern);
+  nightLampBulbs.push(bulbMat);
+
+  if (addRealLight) {
+    const pl = new THREE.PointLight('#ffc86b', 0, 16, 1.6);
+    pl.position.set(0, 3.5, 0);
+    g.add(pl);
+    nightPointLights.push({ light: pl, dayIntensity: 0, nightIntensity: 1.8 });
+  }
+  return g;
+}
+
+// ===========================================================================
+// 4. 五大主题生态园区地标
+// ===========================================================================
+function buildSavannaZone(parent, animatedProps) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  // 草原水坑（河马泡澡池）
+  const pond = new THREE.Mesh(
+    new THREE.CylinderGeometry(5.6, 5.2, 0.16, 20),
+    new THREE.MeshStandardMaterial({ color: '#5fb6c4', roughness: 0.2, transparent: true, opacity: 0.88 })
+  );
+  pond.position.set(52.5, 0.02, 5.5);
+  pond.receiveShadow = true;
+  g.add(pond);
+  animatedProps.waterMeshes.push(pond);
+
+  // 狐獴瞭望小土包
+  const mound = new THREE.Mesh(
+    new THREE.ConeGeometry(2.2, 0.75, 9),
+    new THREE.MeshStandardMaterial({ color: '#c89b5e', roughness: 0.95, flatShading: true })
+  );
+  mound.position.set(43.0, 0.28, 2.5);
+  mound.receiveShadow = true;
+  g.add(mound);
+
+  // 金合欢伞状树（长颈鹿低头吃树叶的地方）
+  [
+    [42.2, -10.2, 1.25],
+    [59.5, -6.5, 1.15],
+    [55.0, 12.0, 1.05],
+    [39.0, -13.0, 0.95],
+  ].forEach(([ax, az, sc]) => {
+    const acacia = createAcaciaTree(sc);
+    acacia.position.set(ax, getTerrainHeight(ax, az), az);
+    g.add(acacia);
+  });
+
+  // 标志性草原圆石堆
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#b79873', roughness: 0.95, flatShading: true });
+  [
+    [47.5, 13.5, 1.8],
+    [49.5, 14.0, 1.2],
+    [56.5, 6.8, 0.9],
+  ].forEach(([rx, rz, rs]) => {
+    const r = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 0), rockMat);
+    r.scale.set(1.2, 0.7, 1.0);
+    r.position.set(rx, getTerrainHeight(rx, rz) + rs * 0.3, rz);
+    r.castShadow = true;
+    r.receiveShadow = true;
+    g.add(r);
+  });
+}
+
+function createAcaciaTree(scale = 1) {
+  const g = new THREE.Group();
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#7a5838', roughness: 0.92, flatShading: true });
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#9ab958', roughness: 0.85, flatShading: true });
+
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 4.4, 7), trunkMat);
+  trunk.position.y = 2.2;
+  trunk.rotation.z = 0.08;
+  trunk.castShadow = true;
+  g.add(trunk);
+
+  const canopy = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 1.8, 0.85, 9), leafMat);
+  canopy.position.set(0.25, 4.4, 0);
+  canopy.castShadow = true;
+  g.add(canopy);
+
+  const canopy2 = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.2, 0.65, 8), leafMat);
+  canopy2.position.set(-1.3, 3.9, 0.8);
+  g.add(canopy2);
+
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function buildPandaValleyZone(parent, nightLampBulbs, animatedProps) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  // 熊猫谷清澈小溪
+  const stream = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.5, 4.2, 0.14, 18),
+    new THREE.MeshStandardMaterial({ color: '#6ec4c7', roughness: 0.22, transparent: true, opacity: 0.85 })
+  );
+  stream.scale.set(1.5, 1, 0.72);
+  stream.position.set(29.5, 0.02, -38.8);
+  g.add(stream);
+  animatedProps.waterMeshes.push(stream);
+
+  // 红色童话拱桥
+  const bridge = new THREE.Group();
+  bridge.position.set(26.5, 0.1, -38.8);
+  bridge.rotation.y = 0.4;
+  const redWood = new THREE.MeshStandardMaterial({ color: '#d95d4b', roughness: 0.75 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: '#c49665', roughness: 0.88 });
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.22, 2.2), deckMat);
+  deck.position.y = 0.45;
+  deck.castShadow = true;
+  bridge.add(deck);
+  [-1.0, 1.0].forEach((z) => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.14, 0.12), redWood);
+    rail.position.set(0, 1.15, z);
+    bridge.add(rail);
+    [-1.7, 0, 1.7].forEach((x) => {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.8, 0.14), redWood);
+      p.position.set(x, 0.85, z);
+      bridge.add(p);
+    });
+  });
+  g.add(bridge);
+
+  // 挂着暖灯笼的小木亭柱
+  const lanternMat = new THREE.MeshStandardMaterial({
+    color: '#ff6f61',
+    emissive: '#ff8a5b',
+    emissiveIntensity: 0.5,
+    roughness: 0.4,
+  });
+  nightLampBulbs.push(lanternMat);
+  [
+    [22.5, -40.5],
+    [33.8, -44.2],
+  ].forEach(([lx, lz]) => {
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.1, 2.6, 6),
+      new THREE.MeshStandardMaterial({ color: '#7a5233', roughness: 0.9 })
+    );
+    pole.position.set(lx, 1.3, lz);
+    const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), lanternMat);
+    lantern.scale.set(0.95, 1.25, 0.95);
+    lantern.position.set(lx, 2.45, lz);
+    g.add(pole, lantern);
+  });
+
+  // 翠竹丛（用 InstancedMesh 高效布置 95 根饱满竹竿 + 竹叶）
+  const stalkGeo = new THREE.CylinderGeometry(0.1, 0.13, 5.2, 6);
+  const stalkMat = new THREE.MeshStandardMaterial({ color: '#5ea850', roughness: 0.75 });
+  const leafGeo = new THREE.ConeGeometry(0.75, 1.6, 5);
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#7cc666', roughness: 0.8, flatShading: true });
+
+  const bambooSpots = [];
+  const r = seededRandom(8848);
+  for (let i = 0; i < 85; i++) {
+    const ang = r() * Math.PI * 2;
+    const dist = 7.8 + r() * 11.5;
+    const bx = 28 + Math.cos(ang) * dist;
+    const bz = -45 + Math.sin(ang) * dist;
+    // 避开南侧入口
+    if (bz > -35 && Math.abs(bx - 25) < 5) continue;
+    bambooSpots.push([bx, bz, 0.75 + r() * 0.65, (r() - 0.5) * 0.14]);
+  }
+  const stalks = new THREE.InstancedMesh(stalkGeo, stalkMat, bambooSpots.length);
+  const leaves = new THREE.InstancedMesh(leafGeo, leafMat, bambooSpots.length);
+  const dummy = new THREE.Object3D();
+  bambooSpots.forEach(([bx, bz, sc, tilt], idx) => {
+    const by = getTerrainHeight(bx, bz);
+    dummy.position.set(bx, by + 2.4 * sc, bz);
+    dummy.rotation.set(tilt, idx * 0.7, tilt * 0.8);
+    dummy.scale.set(1, sc, 1);
+    dummy.updateMatrix();
+    stalks.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(bx + tilt * 2.2, by + 4.9 * sc, bz);
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    leaves.setMatrixAt(idx, dummy.matrix);
+  });
+  stalks.castShadow = true;
+  g.add(stalks, leaves);
+}
+
+function buildOnsenWetlandZone(parent, nightLampBulbs, animatedProps) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  // 1. 冒热气的露天温泉池（卡皮巴拉泡澡圣地！）
+  const onsenWater = new THREE.Mesh(
+    new THREE.CylinderGeometry(5.2, 5.0, 0.16, 24),
+    new THREE.MeshStandardMaterial({
+      color: '#88dede',
+      emissive: '#3a9b9b',
+      emissiveIntensity: 0.16,
+      roughness: 0.18,
+      transparent: true,
+      opacity: 0.88,
+    })
+  );
+  onsenWater.position.set(-48.2, 0.06, 2.5);
+  g.add(onsenWater);
+  animatedProps.waterMeshes.push(onsenWater);
+
+  // 温泉围池圆石 + 木桶装饰
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#8f9396', roughness: 0.9, flatShading: true });
+  for (let i = 0; i < 22; i++) {
+    const ang = (i / 22) * Math.PI * 2;
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62 + (i % 3) * 0.16, 0), rockMat);
+    rock.scale.set(1.2, 0.65, 1.0);
+    rock.position.set(-48.2 + Math.cos(ang) * 5.2, 0.25, 2.5 + Math.sin(ang) * 5.2);
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    g.add(rock);
+  }
+
+  // 上升温泉热气球（动态柔和飘散）
+  const puffGeo = new THREE.SphereGeometry(0.45, 7, 7);
+  for (let i = 0; i < 12; i++) {
+    const puffMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+      roughness: 1,
+    });
+    const puff = new THREE.Mesh(puffGeo, puffMat);
+    const ang = (i / 12) * Math.PI * 2;
+    const rad = 0.8 + (i % 3) * 1.3;
+    puff.userData = {
+      baseX: -48.2 + Math.cos(ang) * rad,
+      baseY: 0.35,
+      speed: 0.22 + (i % 4) * 0.05,
+      phase: i * 0.17,
+    };
+    puff.position.set(puff.userData.baseX, puff.userData.baseY, 2.5 + Math.sin(ang) * rad);
+    g.add(puff);
+    animatedProps.steamPuffs.push(puff);
+  }
+
+  // 2. 湿地天鹅湖 & 小黄鸭/海獭水塘 & 锦鲤池
+  const lakeMat = new THREE.MeshStandardMaterial({
+    color: '#6ec9d6',
+    roughness: 0.2,
+    transparent: true,
+    opacity: 0.86,
+  });
+  const duckLake = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 6.8, 0.14, 24), lakeMat);
+  duckLake.scale.set(1.25, 1, 0.82);
+  duckLake.position.set(-48.5, 0.0, 10.6);
+  g.add(duckLake);
+  animatedProps.waterMeshes.push(duckLake);
+
+  const swanLake = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.4, 0.14, 24), lakeMat);
+  swanLake.scale.set(1.3, 1, 0.8);
+  swanLake.position.set(-48.5, 0.0, -6.8);
+  g.add(swanLake);
+  animatedProps.waterMeshes.push(swanLake);
+
+  const koiPond = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.2, 0.14, 18), lakeMat);
+  koiPond.position.set(-39.8, 0.0, 4.8);
+  g.add(koiPond);
+  animatedProps.waterMeshes.push(koiPond);
+
+  // 荷叶与粉莲花
+  const padGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.04, 10, 1, false, 0.3, Math.PI * 1.82);
+  const padMat = new THREE.MeshStandardMaterial({ color: '#58a85c', roughness: 0.8 });
+  const lotusMat = new THREE.MeshStandardMaterial({ color: '#ffacc7', roughness: 0.6 });
+  [
+    [-46.2, 11.8], [-53.0, 9.2], [-44.5, -5.8], [-54.8, -5.2], [-38.5, 5.9],
+  ].forEach(([lx, lz], i) => {
+    const pad = new THREE.Mesh(padGeo, padMat);
+    pad.position.set(lx, 0.08, lz);
+    pad.rotation.y = i * 1.2;
+    g.add(pad);
+    if (i % 2 === 0) {
+      const lotus = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.25, 6), lotusMat);
+      lotus.position.set(lx, 0.18, lz);
+      lotus.rotation.x = Math.PI;
+      g.add(lotus);
+    }
+  });
+
+  // 日式石灯笼（温泉氛围拉满）
+  [
+    [-42.2, 2.2],
+    [-53.8, 4.0],
+  ].forEach(([sx, sz]) => {
+    const stoneLamp = new THREE.Group();
+    stoneLamp.position.set(sx, 0, sz);
+    const sMat = new THREE.MeshStandardMaterial({ color: '#a8aaa6', roughness: 0.92, flatShading: true });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.15, 6), sMat);
+    base.position.y = 0.58;
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: '#ffefbd',
+      emissive: '#ffaa44',
+      emissiveIntensity: 0.45,
+    });
+    nightLampBulbs.push(glowMat);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.38), glowMat);
+    box.position.y = 1.32;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.36, 6), sMat);
+    roof.position.y = 1.66;
+    stoneLamp.add(base, box, roof);
+    g.add(stoneLamp);
+  });
+}
+
+function buildPolarBayZone(parent, animatedProps) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  // 极地冰海湾
+  const iceLagoon = new THREE.Mesh(
+    new THREE.CylinderGeometry(7.2, 6.8, 0.14, 24),
+    new THREE.MeshStandardMaterial({ color: '#78cbe6', roughness: 0.15, transparent: true, opacity: 0.85 })
+  );
+  iceLagoon.position.set(-29.0, 0.0, -49.5);
+  g.add(iceLagoon);
+  animatedProps.waterMeshes.push(iceLagoon);
+
+  // 晶莹蓝色冰山群
+  const iceMat = new THREE.MeshStandardMaterial({
+    color: '#c7ecfa',
+    roughness: 0.18,
+    metalness: 0.08,
+    flatShading: true,
+    transparent: true,
+    opacity: 0.92,
+  });
+  [
+    [-39.5, -52.5, 4.2, 5.4],
+    [-21.5, -52.0, 3.6, 4.6],
+    [-33.0, -56.2, 4.8, 6.2],
+  ].forEach(([ix, iz, rad, h]) => {
+    const berg = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 6), iceMat);
+    berg.position.set(ix, getTerrainHeight(ix, iz) + h * 0.42, iz);
+    berg.castShadow = true;
+    g.add(berg);
+  });
+
+  // 企鹅专属蓝色滑冰梯！
+  const slideGroup = new THREE.Group();
+  slideGroup.position.set(-32.5, 0, -45.0);
+  slideGroup.rotation.y = 1.2;
+  const slideRamp = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.25, 4.8), iceMat);
+  slideRamp.position.set(0, 1.05, 0);
+  slideRamp.rotation.x = 0.42;
+  slideRamp.castShadow = true;
+  slideRamp.receiveShadow = true;
+  const slideBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.9, 1.5), iceMat);
+  slideBase.position.set(0, 0.95, -2.0);
+  slideGroup.add(slideRamp, slideBase);
+  g.add(slideGroup);
+
+  // 极地专属梦幻极光着色器（夜晚自动浮现！）
+  const auroraGeo = new THREE.PlaneGeometry(54, 15, 36, 6);
+  const auroraMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.0 },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        p.z += sin(p.x * 0.14 + uTime * 0.7) * 3.8 + cos(p.x * 0.08 - uTime * 0.4) * 2.2;
+        p.y += sin(p.x * 0.1 + uTime * 0.5) * 1.1;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float wave = 0.5 + 0.5 * sin(vUv.x * 16.0 + uTime * 0.8 + sin(vUv.x * 6.0 - uTime * 0.5));
+        float vertical = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
+        float edges = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+        vec3 col1 = vec3(0.28, 0.96, 0.72);
+        vec3 col2 = vec3(0.55, 0.45, 0.98);
+        vec3 col = mix(col1, col2, vUv.y * 0.85 + 0.15 * sin(uTime * 0.6 + vUv.x * 5.0));
+        float alpha = vertical * edges * (0.35 + 0.65 * wave) * uOpacity;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const aurora = new THREE.Mesh(auroraGeo, auroraMat);
+  aurora.position.set(-31, 14.5, -59);
+  aurora.rotation.y = 0.32;
+  g.add(aurora);
+  animatedProps.auroraMesh = aurora;
+}
+
+function buildFairyForestZone(parent, animatedProps) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  // 可爱童话蘑菇小屋（2 座）
+  [
+    [-11.5, 48.0, 1.15, '#f26a6a'],
+    [11.0, 44.5, 0.88, '#b388eb'],
+  ].forEach(([mx, mz, sc, capCol]) => {
+    const mush = new THREE.Group();
+    mush.position.set(mx, getTerrainHeight(mx, mz), mz);
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.15, 1.65, 10),
+      new THREE.MeshStandardMaterial({ color: '#fff5e1', roughness: 0.9 })
+    );
+    stem.position.y = 0.82;
+    stem.castShadow = true;
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(1.75, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      new THREE.MeshStandardMaterial({ color: capCol, roughness: 0.78, flatShading: true })
+    );
+    cap.position.y = 1.45;
+    cap.castShadow = true;
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, 0.9, 0.15),
+      new THREE.MeshStandardMaterial({ color: '#9c6844', roughness: 0.85 })
+    );
+    door.position.set(0, 0.45, 1.05);
+    mush.add(stem, cap, door);
+
+    // 蘑菇伞盖白斑点
+    const dotMat = new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.8 });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), dotMat);
+      dot.position.set(Math.cos(ang) * 1.25, 2.25 + (i % 2) * 0.25, Math.sin(ang) * 1.25);
+      mush.add(dot);
+    }
+    mush.scale.setScalar(sc);
+    g.add(mush);
+  });
+
+  // 松鼠树桩 & 猫头鹰栖木大树（精准对接动物坐标！）
+  const stump = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.65, 0.85, 1.35, 9),
+    new THREE.MeshStandardMaterial({ color: '#8a5d3b', roughness: 0.92, flatShading: true })
+  );
+  stump.position.set(-9.2, 0.68, 52.5);
+  stump.castShadow = true;
+  stump.receiveShadow = true;
+  g.add(stump);
+
+  const owlTree = createGhibliTree(1.2, '#f9b7c8');
+  owlTree.position.set(11.6, 0, 53.6);
+  const perchBranch = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.18, 2.2, 6),
+    new THREE.MeshStandardMaterial({ color: '#7d5434', roughness: 0.9 })
+  );
+  perchBranch.position.set(-0.9, 2.22, -0.35);
+  perchBranch.rotation.z = Math.PI / 2 - 0.1;
+  owlTree.add(perchBranch);
+  g.add(owlTree);
+
+  // 空中 3 只梦幻彩色热气球
+  const balloonPalettes = [
+    ['#ff9eb5', '#fff2cc'],
+    ['#8ecae6', '#ffd166'],
+    ['#cdb4db', '#ffc8dd'],
+  ];
+  balloonPalettes.forEach(([c1, c2], idx) => {
+    const bGroup = new THREE.Group();
+    const env = new THREE.Mesh(
+      new THREE.SphereGeometry(2.3, 12, 10),
+      new THREE.MeshStandardMaterial({ color: c1, roughness: 0.65, flatShading: true })
+    );
+    env.scale.set(1, 1.22, 1);
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.32, 2.05, 0.85, 12),
+      new THREE.MeshStandardMaterial({ color: c2, roughness: 0.65, flatShading: true })
+    );
+    band.position.y = -0.2;
+    const basket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.8, 0.95),
+      new THREE.MeshStandardMaterial({ color: '#b58250', roughness: 0.9 })
+    );
+    basket.position.y = -3.7;
+    bGroup.add(env, band, basket);
+
+    bGroup.userData = {
+      cx: (idx - 1) * 14,
+      cz: 52 + (idx % 2) * 8,
+      radius: 5.5 + idx * 1.5,
+      by: 17.5 + idx * 2.8,
+      speed: 0.14 + idx * 0.04,
+      phase: idx * 2.1,
+    };
+    g.add(bGroup);
+    animatedProps.balloons.push(bGroup);
+  });
+}
+
+// ===========================================================================
+// 5. 动森/吉卜力绘本级蓬松云朵树冠 + 高性能 InstancedMesh 草木花朵 + 柔云
+// ===========================================================================
+function createGhibliTree(scale = 1, canopyColor = '#6fb862') {
+  const g = new THREE.Group();
+  const isSakura = canopyColor.toLowerCase().includes('f9') || canopyColor.toLowerCase().includes('f8');
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#946542', roughness: 0.9 });
+
+  const baseCol = new THREE.Color(canopyColor);
+  const deepCol = isSakura ? new THREE.Color('#f19ab4') : baseCol.clone().multiplyScalar(0.84);
+  const midCol = isSakura ? new THREE.Color('#fabfd2') : baseCol;
+  const topCol = isSakura ? new THREE.Color('#ffe8f0') : baseCol.clone().lerp(new THREE.Color('#c8ec8e'), 0.42);
+  const creamCol = new THREE.Color('#fff7fa');
+
+  const deepMat = new THREE.MeshStandardMaterial({ color: deepCol, roughness: 0.86 });
+  const midMat = new THREE.MeshStandardMaterial({ color: midCol, roughness: 0.84 });
+  const topMat = new THREE.MeshStandardMaterial({ color: topCol, roughness: 0.8 });
+  const creamMat = new THREE.MeshStandardMaterial({ color: creamCol, roughness: 0.78 });
+
+  // 平滑自然微锥树干
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.43, 2.55, 12), trunkMat);
+  trunk.position.y = 1.26;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  g.add(trunk);
+
+  // 5 团错落叠加的圆润蓬松云朵树冠（平滑法线无硬棱角 + 底部微深 / 顶部暖亮柔和层次）
+  const puffs = [
+    { pos: [0, 3.05, 0], r: 1.48, sc: [1.14, 0.88, 1.1], mat: midMat },
+    { pos: [1.02, 2.65, 0.48], r: 1.02, sc: [1.12, 0.86, 1.08], mat: deepMat },
+    { pos: [-0.98, 2.68, -0.42], r: 1.06, sc: [1.12, 0.86, 1.06], mat: deepMat },
+    { pos: [-0.45, 3.42, 0.65], r: 0.96, sc: [1.1, 0.88, 1.08], mat: isSakura ? topMat : midMat },
+    { pos: [0.32, 3.75, -0.28], r: 1.02, sc: [1.14, 0.86, 1.1], mat: topMat },
+  ];
+  if (isSakura) {
+    // 樱花树增加顶层柔和粉白蓬松花簇
+    puffs.push({ pos: [-0.18, 4.02, 0.22], r: 0.72, sc: [1.15, 0.84, 1.1], mat: creamMat });
+  }
+  const unitSphere = new THREE.SphereGeometry(1, 18, 14);
+  for (const pf of puffs) {
+    const p = new THREE.Mesh(unitSphere, pf.mat);
+    p.position.set(pf.pos[0], pf.pos[1], pf.pos[2]);
+    p.scale.set(pf.r * pf.sc[0], pf.r * pf.sc[1], pf.r * pf.sc[2]);
+    p.castShadow = true;
+    p.receiveShadow = true;
+    g.add(p);
+  }
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function buildInstancedFoliage(parent, rand) {
+  const g = new THREE.Group();
+  parent.add(g);
+
+  const isReservedArea = (x, z) => {
+    const dc = Math.hypot(x, z);
+    if (dc < 16.5 || dc > 82) return true;
+    // 避开铁路轨道环线 (r ≈ 26..31)
+    if (Math.abs(dc - 28.5) < 3.6) return true;
+    // 避开 5 大园区核心互动区
+    for (let i = 1; i < FLAT_HUBS.length; i++) {
+      const h = FLAT_HUBS[i];
+      if (Math.hypot(x - h.x, z - h.z) < 13.8) return true;
+    }
+    return false;
+  };
+
+  // --- A. Instanced 蓬松云朵树木（每棵由 4 团平滑云朵球错落叠加，共享 2 次 Instanced DrawCall，移动端 60fps 丝滑！） ---
+  const treePositions = [];
+  for (let i = 0; i < 420 && treePositions.length < 135; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 17 + rand() * 64;
+    const x = Math.cos(ang) * dist;
+    const z = Math.sin(ang) * dist;
+    if (isReservedArea(x, z)) continue;
+    // 避开草原中心树太密
+    if (Math.hypot(x - 48, z - 2) < 22 && rand() > 0.22) continue;
+
+    const isPolar = Math.hypot(x + 30, z + 45) < 26;
+    const isSakura = Math.hypot(x, z - 49) < 27 || rand() < 0.18;
+    const scale = 0.78 + rand() * 0.65;
+    treePositions.push({ x, z, y: getTerrainHeight(x, z), scale, isPolar, isSakura });
+  }
+
+  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.36, 2.25, 10);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#916341', roughness: 0.9 });
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treePositions.length);
+  trunks.castShadow = true;
+
+  const smoothCloudGeo = new THREE.SphereGeometry(1, 14, 10);
+  const pineCanopyGeo = new THREE.ConeGeometry(1.55, 3.6, 8);
+
+  const greenList = treePositions.filter((t) => !t.isPolar && !t.isSakura);
+  const sakuraList = treePositions.filter((t) => !t.isPolar && t.isSakura);
+  const pineList = treePositions.filter((t) => t.isPolar);
+
+  // 每棵云朵树 4 团错落柔和球冠：底侧微深、中层柔和主色、顶冠暖亮高光
+  const CLOUD_PUFF_OFFSETS = [
+    { ox: -0.78, oy: 2.52, oz: 0.36, rx: 1.05, ry: 0.84, rz: 1.0, tier: 0 },
+    { ox: 0.8, oy: 2.56, oz: -0.34, rx: 1.02, ry: 0.84, rz: 0.98, tier: 0 },
+    { ox: 0.0, oy: 2.96, oz: 0.05, rx: 1.38, ry: 1.06, rz: 1.32, tier: 1 },
+    { ox: 0.14, oy: 3.58, oz: -0.1, rx: 0.98, ry: 0.78, rz: 0.95, tier: 2 },
+  ];
+  const greenTiers = [new THREE.Color('#5fab57'), new THREE.Color('#74c265'), new THREE.Color('#97db7b')];
+  const sakuraTiers = [new THREE.Color('#f29db5'), new THREE.Color('#fabfd1'), new THREE.Color('#ffebf2')];
+
+  const greenCanopies = new THREE.InstancedMesh(
+    smoothCloudGeo,
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 }),
+    Math.max(1, greenList.length * CLOUD_PUFF_OFFSETS.length)
+  );
+  greenCanopies.castShadow = true;
+  greenCanopies.receiveShadow = true;
+
+  const sakuraCanopies = new THREE.InstancedMesh(
+    smoothCloudGeo,
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 }),
+    Math.max(1, sakuraList.length * CLOUD_PUFF_OFFSETS.length)
+  );
+  sakuraCanopies.castShadow = true;
+  sakuraCanopies.receiveShadow = true;
+
+  const pineCanopies = new THREE.InstancedMesh(
+    pineCanopyGeo,
+    new THREE.MeshStandardMaterial({ color: '#d7eef7', roughness: 0.84 }),
+    Math.max(1, pineList.length)
+  );
+  pineCanopies.castShadow = true;
+
+  const dummy = new THREE.Object3D();
+  let gi = 0, si = 0, pi = 0;
+  treePositions.forEach((t, idx) => {
+    const rotY = rand() * Math.PI * 2;
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+
+    dummy.position.set(t.x, t.y + 1.05 * t.scale, t.z);
+    dummy.rotation.set(0, rotY, 0);
+    dummy.scale.setScalar(t.scale);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(idx, dummy.matrix);
+
+    if (t.isPolar) {
+      dummy.position.set(t.x, t.y + 3.0 * t.scale, t.z);
+      dummy.updateMatrix();
+      pineCanopies.setMatrixAt(pi++, dummy.matrix);
+    } else {
+      const targetMesh = t.isSakura ? sakuraCanopies : greenCanopies;
+      const tierCols = t.isSakura ? sakuraTiers : greenTiers;
+      for (const pf of CLOUD_PUFF_OFFSETS) {
+        const rx = (pf.ox * cosR - pf.oz * sinR) * t.scale;
+        const rz = (pf.ox * sinR + pf.oz * cosR) * t.scale;
+        dummy.position.set(t.x + rx, t.y + pf.oy * t.scale, t.z + rz);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(pf.rx * t.scale, pf.ry * t.scale, pf.rz * t.scale);
+        dummy.updateMatrix();
+        const slot = t.isSakura ? si++ : gi++;
+        targetMesh.setMatrixAt(slot, dummy.matrix);
+        targetMesh.setColorAt(slot, tierCols[pf.tier]);
+      }
+    }
+  });
+  if (greenCanopies.instanceColor) greenCanopies.instanceColor.needsUpdate = true;
+  if (sakuraCanopies.instanceColor) sakuraCanopies.instanceColor.needsUpdate = true;
+  g.add(trunks, greenCanopies, sakuraCanopies, pineCanopies);
+
+  // --- B. Instanced 柔软草簇 (650 簇) ---
+  const grassGeo = new THREE.ConeGeometry(0.14, 0.55, 4);
+  const grassMat = new THREE.MeshStandardMaterial({ color: '#7bc663', roughness: 0.9, flatShading: true });
+  const grassCoords = [];
+  for (let i = 0; i < 650; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 11.8 + rand() * 68;
+    const x = Math.cos(ang) * dist;
+    const z = Math.sin(ang) * dist;
+    // 避开冰雪企鹅湾与大水面
+    if (Math.hypot(x + 30, z + 45) < 20) continue;
+    if (Math.hypot(x + 48, z - 2) < 12) continue;
+    grassCoords.push([x, z, 0.6 + rand() * 0.85]);
+  }
+  const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCoords.length);
+  const grassColor = new THREE.Color();
+  grassCoords.forEach(([x, z, sc], i) => {
+    dummy.position.set(x, getTerrainHeight(x, z) + 0.22 * sc, z);
+    dummy.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25);
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    grassInst.setMatrixAt(i, dummy.matrix);
+
+    const isSav = Math.hypot(x - 48, z - 2) < 21;
+    grassColor.set(isSav ? '#d9b555' : i % 3 === 0 ? '#8ad46e' : '#6db95b');
+    grassInst.setColorAt(i, grassColor);
+  });
+  grassInst.instanceColor.needsUpdate = true;
+  g.add(grassInst);
+
+  // --- C. Instanced 缤纷童话花丛 (420 朵) ---
+  const flowerGeo = new THREE.DodecahedronGeometry(0.18, 0);
+  const flowerMat = new THREE.MeshStandardMaterial({ roughness: 0.65, flatShading: true });
+  const palette = ['#ff9ebb', '#ffe066', '#fff8f0', '#c7a8ff', '#ffad87'];
+  const flowerCoords = [];
+  for (let i = 0; i < 420; i++) {
+    let x, z;
+    if (i < 95) {
+      // 重点装点 C 位秘密花园外围花环
+      const a = rand() * Math.PI * 2;
+      const d = 11.8 + rand() * 3.4;
+      x = Math.cos(a) * d;
+      z = Math.sin(a) * d;
+    } else if (i < 220) {
+      // 重点装点童话森林花田
+      const a = rand() * Math.PI * 2;
+      const d = 3 + rand() * 14.5;
+      x = Math.cos(a) * d;
+      z = 49 + Math.sin(a) * d;
+    } else {
+      const a = rand() * Math.PI * 2;
+      const d = 16 + rand() * 58;
+      x = Math.cos(a) * d;
+      z = Math.sin(a) * d;
+      if (Math.hypot(x + 30, z + 45) < 22 || Math.hypot(x - 48, z - 2) < 18) continue;
+    }
+    flowerCoords.push([x, z]);
+  }
+  const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCoords.length);
+  const fCol = new THREE.Color();
+  flowerCoords.forEach(([x, z], i) => {
+    const s = 0.75 + rand() * 0.65;
+    dummy.position.set(x, getTerrainHeight(x, z) + 0.16, z);
+    dummy.rotation.set(rand(), rand(), rand());
+    dummy.scale.set(s, s * 0.7, s);
+    dummy.updateMatrix();
+    flowerInst.setMatrixAt(i, dummy.matrix);
+    fCol.set(palette[i % palette.length]);
+    flowerInst.setColorAt(i, fCol);
+  });
+  flowerInst.instanceColor.needsUpdate = true;
+  g.add(flowerInst);
+}
+
+function buildFloatingClouds(parent, animatedProps, rand) {
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: '#fffdf9',
+    roughness: 0.95,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const cloudGeo = new THREE.SphereGeometry(1, 14, 10);
+
+  for (let i = 0; i < 14; i++) {
+    const c = new THREE.Group();
+    const puffs = [
+      [0, 0, 0, 2.8],
+      [2.4, -0.3, 0.3, 2.0],
+      [-2.3, -0.2, -0.2, 2.1],
+      [0.8, 0.7, -0.3, 1.9],
+    ];
+    for (const [px, py, pz, r] of puffs) {
+      const m = new THREE.Mesh(cloudGeo, cloudMat);
+      m.position.set(px, py, pz);
+      m.scale.set(r * 1.2, r * 0.72, r * 0.95);
+      c.add(m);
+    }
+    c.position.set(
+      (rand() - 0.5) * 200,
+      30 + rand() * 14,
+      (rand() - 0.5) * 180
+    );
+    const s = 0.8 + rand() * 0.9;
+    c.scale.setScalar(s);
+    c.userData.speed = 0.6 + rand() * 0.8;
+    parent.add(c);
+    animatedProps.clouds.push(c);
+  }
+}

@@ -1,0 +1,15 @@
+# Never publish uncompressed originals or local review material
+models-raw/
+review-screenshots/
+
+# Dependencies and generated files
+node_modules/
+dist/
+dist-gift-tmp/
+/zoo-gift.html
+*.zip
+
+# Local settings and metadata
+.DS_Store
+.env
+.env.*

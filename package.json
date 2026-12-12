@@ -1,0 +1,25 @@
+{
+  "name": "dream-zoo-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "治愈系 3D 专属梦幻动物园 — 小园长 Yao 与 5 只 VIP 真实毛孩子及 6 大生态园区",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "build:gift": "node scripts/build-gift.mjs",
+    "optimize:models": "node scripts/optimize-models.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
+    "vite": "^6.0.0"
+  }
+}

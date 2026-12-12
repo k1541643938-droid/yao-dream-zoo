@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Yao 的动物园" />
+  <meta name="theme-color" content="#d9f0fa" />
+  <title>Yao 的专属梦幻动物园 · 送给最爱的你</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐾</text></svg>" />
+</head>
+<body>
+  <!-- 3D 渲染画布容器 -->
+  <div id="canvas-container"></div>
+
+  <!-- 3D 浮动气泡层（DOM 投影同步，清晰锐利且支持中文） -->
+  <div id="bubble-layer" aria-hidden="true"></div>
+
+  <!-- 首次加载与进入引导遮罩（点击解锁 Web Audio） -->
+  <div id="loading-overlay" class="loading-overlay">
+    <div class="loading-card">
+      <div class="loading-paws" aria-hidden="true">
+        <span>🐾</span><span>🌸</span><span>🐾</span>
+      </div>
+      <h1 id="loading-title" class="loading-title">Yao 的专属梦幻动物园</h1>
+      <p id="loading-subtitle" class="loading-subtitle">正在唤醒秘密花园里的小园长 Yao、5 只毛孩子与 30+ 可爱小动物…</p>
+      <div class="loading-bar-wrap">
+        <div id="loading-bar" class="loading-bar"></div>
+      </div>
+      <div id="loading-status" class="loading-status">准备画笔与暖阳中 · 0%</div>
+      <button id="enter-zoo-btn" class="enter-zoo-btn hidden" type="button">
+        <span>✨ 推开大门，进入动物园 ✨</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- 主 HUD 界面 -->
+  <div id="hud-root" class="hud-root hidden">
+    <!-- 左上角：探索进度与园区标题 -->
+    <div class="top-left-bar">
+      <div class="glass-pill progress-pill" id="encyclopedia-btn" title="查看图鉴进度">
+        <span class="pill-icon">📖</span>
+        <div class="pill-metrics">
+          <span class="metric-main">已认识 <strong id="discovered-count">0</strong> / <span id="total-species-count">35</span></span>
+          <span class="metric-sub">⭐ VIP 打卡 <strong id="vip-count">0</strong> / <span id="vip-total-count">5</span></span>
+        </div>
+      </div>
+      <div class="glass-pill zone-badge" id="current-zone-badge">
+        <span>🌸</span><span id="current-zone-name">萌宠秘密花园</span>
+      </div>
+    </div>
+
+    <!-- 右上角：核心功能快捷按钮（相册 / 拍照 / 音效 / 环境面板折叠开关） -->
+    <div class="top-right-bar">
+      <button class="glass-icon-btn" id="album-btn" type="button" title="VIP 纪念相册">
+        <span>📔</span><span class="btn-label">相册</span>
+      </button>
+      <button class="glass-icon-btn" id="snapshot-btn" type="button" title="咔嚓拍立得">
+        <span>📷</span><span class="btn-label">拍照</span>
+      </button>
+      <button class="glass-icon-btn" id="sound-toggle-btn" type="button" title="背景音乐与音效">
+        <span id="sound-icon">🎵</span><span class="btn-label">音效</span>
+      </button>
+      <button class="glass-icon-btn" id="env-panel-toggle" type="button" title="昼夜、天气与游览模式">
+        <span>🌤️</span><span class="btn-label">环境</span>
+      </button>
+    </div>
+
+    <!-- 快捷导航抽屉（底部上方可收起：✨ 找到 Yao + 5 只 VIP 毛孩子 / 6 大园区） -->
+    <div id="nav-dock" class="nav-dock">
+      <div class="nav-tabs">
+        <button class="nav-tab active" data-tab="vip" type="button">⭐ Yao & 5 只毛孩子</button>
+        <button class="nav-tab" data-tab="zones" type="button">🗺️ 6 大园区</button>
+        <button class="nav-tab nav-collapse-btn" id="nav-collapse-btn" type="button" title="收起/展开导航">▾</button>
+      </div>
+      <div id="nav-scroll" class="nav-scroll"></div>
+    </div>
+
+    <!-- 底部零食篮（随时可拿取零食投喂当前或任意动物） -->
+    <div id="snack-bar" class="snack-bar glass-panel">
+      <div class="snack-label">🧺 零食篮</div>
+      <div id="snack-items" class="snack-items"></div>
+    </div>
+
+    <!-- 第一人称散步提示与手机虚拟摇杆 -->
+    <div id="walk-hud" class="walk-hud hidden">
+      <div class="walk-tip glass-pill">
+        <span>🚶 自由散步中 · 电脑 WASD 移动 / 拖拽环顾</span>
+        <button id="exit-walk-btn" class="mini-exit-btn" type="button">返回上帝视角</button>
+      </div>
+      <div id="joystick-zone" class="joystick-zone">
+        <div class="joystick-base">
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 观光小火车提示条 -->
+    <div id="train-hud" class="train-hud hidden">
+      <div class="walk-tip glass-pill">
+        <span>🚂 正在乘坐梦幻观光小火车巡游全园…</span>
+        <button id="exit-train-btn" class="mini-exit-btn" type="button">下车自由浏览</button>
+      </div>
+    </div>
+
+    <!-- 轻提示 Toast -->
+    <div id="toast-container" class="toast-container"></div>
+  </div>
+
+  <!-- 动物聚焦档案卡（奶油毛玻璃） -->
+  <aside id="pet-card" class="pet-card glass-panel hidden" role="dialog" aria-label="动物档案卡"></aside>
+
+  <!-- 可折叠环境控制面板（层级高于档案卡，打开档案卡时也可随时直接切换昼夜/天气） -->
+  <aside id="env-panel" class="env-panel glass-panel collapsed">
+    <div class="panel-section">
+      <div class="panel-title">☀️ 昼夜时光</div>
+      <div class="chip-grid" id="time-chips"></div>
+    </div>
+    <div class="panel-section">
+      <div class="panel-title">🌸 天气魔法</div>
+      <div class="chip-grid" id="weather-chips"></div>
+    </div>
+    <div class="panel-section">
+      <div class="panel-title">🚂 游览模式</div>
+      <div class="chip-grid" id="mode-chips"></div>
+    </div>
+    <div class="panel-section">
+      <div class="panel-title">🏮 夜晚浪漫彩蛋</div>
+      <button class="lantern-launch-btn" id="launch-lantern-btn" type="button">🏮 放一盏许愿灯</button>
+    </div>
+  </aside>
+
+  <!-- 拍立得纪念相册 & 5/5 浪漫彩蛋弹窗容器 -->
+  <div id="modal-backdrop" class="modal-backdrop hidden"></div>
+
+  <!-- 拍立得拍照预览弹窗 -->
+  <div id="polaroid-preview-backdrop" class="modal-backdrop hidden"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
