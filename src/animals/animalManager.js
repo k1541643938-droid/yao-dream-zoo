@@ -19,32 +19,37 @@ const VIP_CONTACT_SHADOW_SIZE = {
   dadan: [0.72, 0.94],
 };
 
-// 5 只 VIP 宠物秘密花园自由游走性格参数（坐姿毛孩子含离散 Q 弹小跳节拍）
+// 5 只 VIP 宠物秘密花园自由游走性格参数（步频单位为弧度/秒，起伏与侧摆按身高取比例）
 const VIP_ROAM_CONFIG = {
   mimi: {
     center: [-4.0, -0.4],
     radius: 1.8,
-    speed: 0.78,
+    speed: 0.37,
+    walkFreq: 7.0,
+    bob: 0.03,
+    sway: 0.013,
     pauseMin: 4.5,
     pauseMax: 8.5,
-    hopPeriod: 0.62,
-    hopHeight: 0.16,
     returnHomeChance: 0.56, // 多数时间留在花朵软垫，偶尔慢悠悠巡视再优雅走回软垫
   },
   xiaohei: {
     center: [4.1, -0.9],
     radius: 2.8,
-    speed: 1.05,
+    speed: 0.46,
+    walkFreq: 8.6,
+    bob: 0.038,
+    sway: 0.015,
     pauseMin: 2.8,
     pauseMax: 5.4,
-    hopPeriod: 0.56,
-    hopHeight: 0.18,
     approachCamDist: 10.5,
   },
   doudou: {
     center: [-2.3, 3.6],
     radius: 3.2,
-    speed: 1.48,
+    speed: 0.91,
+    walkFreq: 10.5,
+    bob: 0.06,
+    sway: 0.016,
     pauseMin: 2.5,
     pauseMax: 4.4,
     approachCamDist: 14.5,
@@ -52,21 +57,23 @@ const VIP_ROAM_CONFIG = {
   xiaodan: {
     center: [1.0, 3.8],
     radius: 2.2,
-    speed: 1.05,
+    speed: 0.55,
+    walkFreq: 9.0,
+    bob: 0.043,
+    sway: 0.042,
     pauseMin: 2.8,
     pauseMax: 5.6,
-    hopPeriod: 0.58,
-    hopHeight: 0.19,
     preferFriendId: 'dadan',
   },
   dadan: {
     center: [3.5, 4.1],
     radius: 2.8,
-    speed: 1.15,
+    speed: 0.67,
+    walkFreq: 8.2,
+    bob: 0.037,
+    sway: 0.014,
     pauseMin: 3.0,
     pauseMax: 6.0,
-    hopPeriod: 0.54,
-    hopHeight: 0.21,
   },
 };
 
@@ -74,7 +81,7 @@ const VIP_ROAM_CONFIG = {
 const GARDEN_OBSTACLES = [
   { x: -1.4, z: -1.6, r: 1.38 }, // 小园长 Yao（保持至少 1.35 安全距离）
   { x: -5.8, z: -4.6, r: 1.85 }, // 木质花藤长椅
-  { x: -4.42, z: -0.96, r: 0.52 }, // 咪咪软垫玫瑰靠枕
+  { x: -4.42, z: -0.96, r: 0.66 }, // 咪咪软垫玫瑰靠枕
   { x: 6.2, z: -1.7, r: 1.25 },  // 东侧大树树干
   { x: 5.4, z: -5.2, r: 1.05 },  // 东北樱花树干
   { x: -8.0, z: -2.2, r: 1.05 }, // 西侧樱花树干
@@ -278,8 +285,8 @@ export class AnimalManager {
   _spawnVipPets() {
     VIP_PETS.forEach((cfg, idx) => {
       const rig = buildVipPetModel(cfg.id);
-      const [x, yOff, z] = cfg.position;
-      const groundY = getTerrainHeight(x, z) + yOff;
+      const [x, , z] = cfg.position;
+      const groundY = this._computeGardenGroundY(cfg.id, x, z);
       rig.root.position.set(x, groundY, z);
       rig.root.rotation.y = cfg.rotationY;
       // 紧贴地面/花朵软垫的自适应柔和接触阴影圆片
@@ -293,16 +300,6 @@ export class AnimalManager {
         rig.vipStar.userData.baseScale = 0.68;
       }
       this.scene.add(rig.root);
-
-      const roamCfg = VIP_ROAM_CONFIG[cfg.id] || {
-        center: [x, z],
-        radius: 2.2,
-        speed: 1.0,
-        pauseMin: 2.8,
-        pauseMax: 5.5,
-        hopPeriod: 0.58,
-        hopHeight: 0.18,
-      };
 
       const animal = {
         id: cfg.id,
@@ -326,14 +323,10 @@ export class AnimalManager {
         bubbleHeight: cfg.id === 'dadan' ? 2.15 : 1.72,
         // 自由游走状态机（先自然停顿 2.2~5.0s，避免开场画面杂乱，再悠然开启秘密花园巡游）
         roam: {
-          cfg: roamCfg,
+          cfg: VIP_ROAM_CONFIG[cfg.id],
           target: new THREE.Vector3(x, groundY, z),
           pauseTimer: 2.2 + idx * 0.75 + Math.random() * 1.4,
-          isMoving: false,
           snowOrbitAngle: idx * 1.2,
-          hopClock: 0,
-          hopActive: false,
-          hopCount: 0,
           walkPhase: idx * 1.3,
         },
       };
@@ -727,11 +720,11 @@ export class AnimalManager {
    * 计算秘密花园内任意坐标的精准落地高度（含咪咪花朵软垫平滑台阶过渡，杜绝浮空或穿地）
    */
   _computeGardenGroundY(animalId, x, z) {
-    let baseY = getTerrainHeight(x, z);
+    let baseY = Math.max(0.002, getTerrainHeight(x, z));
     if (animalId === 'mimi') {
       const distCushion = Math.hypot(x - -4.0, z - -0.4);
       const cushionFactor = THREE.MathUtils.clamp(1 - (distCushion - 0.95) / 0.35, 0, 1);
-      baseY += cushionFactor * cushionFactor * (3 - 2 * cushionFactor) * 0.165;
+      baseY += cushionFactor * cushionFactor * (3 - 2 * cushionFactor) * 0.163;
     }
     return baseY;
   }
@@ -817,7 +810,8 @@ export class AnimalManager {
       u.uHeadPitch.value = THREE.MathUtils.lerp(u.uHeadPitch.value, targets.headPitch ?? 0, kMid);
       u.uHeadRoll.value = THREE.MathUtils.lerp(u.uHeadRoll.value, targets.headRoll ?? 0, kSlow);
       u.uTailWag.value = THREE.MathUtils.lerp(u.uTailWag.value, targets.tailWag ?? 0, kFast);
-      u.uWalkAmp.value = THREE.MathUtils.lerp(u.uWalkAmp.value, targets.walkAmp ?? 0, kMid);
+      u.uWalkAmp.value = THREE.MathUtils.damp(u.uWalkAmp.value, targets.walkAmp ?? 0, 12, delta);
+      if (!targets.walkAmp && u.uWalkAmp.value < 0.0001) u.uWalkAmp.value = 0;
       if (targets.walkPhase !== undefined) {
         u.uWalkPhase.value = targets.walkPhase;
       }
@@ -837,272 +831,108 @@ export class AnimalManager {
     }
   }
 
-  /**
-   * 5 只 VIP 宠物秘密花园自由游走 AI
-   * - 坐姿毛孩子（咪咪/小黑/小胆/大胆）：三段式离散 Q 弹蓄力小跳（蓄力→腾空抛物线→落地回弹），彻底告别贴地滑行
-   * - 站姿豆豆（doudou）：四肢对角交替摆腿奔跑 + 轻快弹跳 + 高频摇尾
-   * - 含 Yao 安全避让、障碍物校验（含停顿期防推入障碍物）、5 宠排斥与实时贴地
-   */
-  _updateVipRoam(a, elapsed, delta, t, camPos, distToCam, sb) {
-    const rig = a.rig;
-    const roam = a.roam;
-    const cfg = roam.cfg;
-    const pos = rig.root.position;
-    const isSittingGlb = rig.isGlb && a.id !== 'doudou';
+  _animateVipWalk(a, elapsed, delta, speedRatio, sb) {
+    const { rig, roam } = a;
+    const { cfg } = roam;
+    roam.walkPhase += delta * cfg.walkFreq * speedRatio;
+    sb.walkPhase = roam.walkPhase;
+    sb.walkAmp = 1;
+    sb.headPitch = (a.id === 'dadan' ? -0.10 : 0) + Math.sin(roam.walkPhase * 2) * 0.045;
+    sb.headRoll = Math.sin(roam.walkPhase) * cfg.sway;
+    const wagRate = a.id === 'mimi' ? 2.8 : cfg.walkFreq * 1.6;
+    sb.tailWag = Math.sin(elapsed * wagRate + a.phase) * (a.id === 'mimi' ? 0.48 : 0.88);
+    if (!rig.isGlb) {
+      rig.legs.forEach((leg) => {
+        const diagonal = Math.sign(leg.position.x * leg.position.z);
+        leg.rotation.x = Math.sin(roam.walkPhase) * diagonal * 0.44;
+      });
+    }
+  }
 
-    // 聚焦特写时温和暂停游走并微笑朝向镜头，方便细赏盲盒手办细节
+  // 行走和停步共用避让，推挤后的落点也要避开障碍物。
+  _separateVip(a, delta) {
+    const pos = a.rig.root.position;
+    let x = pos.x;
+    let z = pos.z;
+    for (const other of this.vipAnimals) {
+      if (other === a) continue;
+      const dx = pos.x - other.rig.root.position.x;
+      const dz = pos.z - other.rig.root.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist >= 1.05) continue;
+      const push = (1.05 - dist) * Math.min(1, delta * 1.8);
+      x += dist > 0 ? dx / dist * push : push;
+      z += dist > 0 ? dz / dist * push : 0;
+    }
+    if ((x !== pos.x || z !== pos.z) && this._isValidRoamPoint(x, z)) {
+      pos.x = x;
+      pos.z = z;
+    }
+  }
+
+  _updateVipRoam(a, elapsed, delta, camPos, distToCam, sb) {
+    const { rig, roam } = a;
+    const { cfg, target } = roam;
+    const pos = rig.root.position;
+    const [cx, cz] = cfg.center;
     if (this.focusedAnimalId === a.id) {
-      roam.isMoving = false;
-      roam.hopActive = false;
-      roam.hopClock = 0;
-      const dx = camPos.x - pos.x;
-      const dz = camPos.z - pos.z;
-      if (dx * dx + dz * dz > 0.04) {
-        rig.root.rotation.y = this._lerpAngle(rig.root.rotation.y, Math.atan2(dx, dz), delta * 4.2);
-      }
-      const gy = this._computeGardenGroundY(a.id, pos.x, pos.z);
-      pos.y = THREE.MathUtils.lerp(pos.y, gy, Math.min(1, delta * 10));
+      const heading = Math.atan2(camPos.x - pos.x, camPos.z - pos.z);
+      rig.root.rotation.y = this._lerpAngle(rig.root.rotation.y, heading, delta * 5.4);
       return false;
     }
 
-    // 飘雪天气下的小胆：欢快绕圈撒欢！
-    if (a.id === 'xiaodan' && this.currentWeather === 'snow') {
-      roam.snowOrbitAngle += delta * 1.45;
-      const orbitR = 1.65;
-      let tx = cfg.center[0] + Math.cos(roam.snowOrbitAngle) * orbitR;
-      let tz = cfg.center[1] + Math.sin(roam.snowOrbitAngle) * (orbitR * 0.78);
-      if (!this._isValidRoamPoint(tx, tz)) {
-        tx = cfg.center[0];
-        tz = cfg.center[1];
-      }
-      roam.target.set(tx, this._computeGardenGroundY(a.id, tx, tz), tz);
+    const inSnow = a.id === 'xiaodan' && this.currentWeather === 'snow';
+    const approaching = cfg.approachCamDist && distToCam < cfg.approachCamDist && distToCam > 3.2;
+    if (inSnow) {
+      // 圆周目标只领先一小段，离圈太远时先走回轨道。
+      if (Math.hypot(pos.x - target.x, pos.z - target.z) < 0.55) roam.snowOrbitAngle += delta * 1.03;
+      target.set(cx + 0.74 * Math.cos(roam.snowOrbitAngle), 0, cz + 0.74 * Math.sin(roam.snowOrbitAngle));
       roam.pauseTimer = 0;
-    } else if (cfg.approachCamDist && distToCam < cfg.approachCamDist && distToCam > 3.2) {
-      // 豆豆 & 小黑：镜头靠近时热情朝镜头方向走来几步求贴贴（严格限制在活动半径与避障区内）
-      const dir = this._tmpVecA.set(camPos.x - cfg.center[0], 0, camPos.z - cfg.center[1]);
-      if (dir.lengthSq() > 0.01) {
-        dir.normalize();
-        const pull = Math.min(cfg.radius * 0.85, Math.max(0.4, (cfg.approachCamDist - distToCam) * 0.28));
-        const tx = cfg.center[0] + dir.x * pull;
-        const tz = cfg.center[1] + dir.z * pull;
-        if (this._isValidRoamPoint(tx, tz)) {
-          roam.target.set(tx, this._computeGardenGroundY(a.id, tx, tz), tz);
-          roam.pauseTimer = 0;
-        }
+    } else if (approaching) {
+      const dir = this._tmpVecA.set(camPos.x - cx, 0, camPos.z - cz).normalize();
+      const pull = Math.min(cfg.radius * 0.85, Math.max(0.4, (cfg.approachCamDist - distToCam) * 0.28));
+      const tx = cx + dir.x * pull;
+      const tz = cz + dir.z * pull;
+      if (this._isValidRoamPoint(tx, tz)) {
+        target.set(tx, 0, tz);
+        roam.pauseTimer = 0;
       }
     }
-
-    // 停顿东张西望倒计时
     if (roam.pauseTimer > 0) {
       roam.pauseTimer -= delta;
-      roam.isMoving = false;
-      roam.hopActive = false;
-      if (roam.pauseTimer <= 0) {
-        this._pickNextRoamTarget(a);
-      }
+      if (roam.pauseTimer <= 0) this._pickNextRoamTarget(a);
     }
 
-    let moved = false;
-    if (roam.pauseTimer <= 0) {
-      const moveVec = this._tmpVecB.set(roam.target.x - pos.x, 0, roam.target.z - pos.z);
-      const dist = moveVec.length();
-      const hopPeriod =
-        a.id === 'xiaodan' && this.currentWeather === 'snow'
-          ? 0.44
-          : cfg.hopPeriod || 0.58;
-      const curPhase = roam.hopActive ? roam.hopClock / hopPeriod : 0;
-      // 坐姿宠物若正处于腾空段，先完成本次小跳落地再进入停顿，杜绝半空急停
-      const mustFinishHop = isSittingGlb && roam.hopActive && curPhase >= 0.20 && curPhase < 0.94;
-
-      if (dist > 0.14 || mustFinishHop) {
-        if (dist > 0.001) {
-          moveVec.divideScalar(dist);
-        } else {
-          moveVec.set(Math.sin(rig.root.rotation.y), 0, Math.cos(rig.root.rotation.y));
-        }
-
-        const baseSpeed = a.id === 'xiaodan' && this.currentWeather === 'snow' ? 1.85 : cfg.speed;
-        let stepDist = 0;
-
-        if (isSittingGlb) {
-          // 坐姿毛孩子：三段式离散 Q 弹蓄力小跳（0~20% 蓄力压扁 | 20~75% 腾空抛物线前进 | 75~100% 落地回弹）
-          if (!roam.hopActive) {
-            roam.hopActive = true;
-            roam.hopClock = 0;
-          } else {
-            roam.hopClock += delta;
-            if (roam.hopClock >= hopPeriod) {
-              roam.hopClock -= hopPeriod;
-              roam.hopCount += 1;
-            }
-          }
-          const p = THREE.MathUtils.clamp(roam.hopClock / hopPeriod, 0, 0.999);
-          const hopH =
-            a.id === 'xiaodan' && this.currentWeather === 'snow'
-              ? 0.23
-              : cfg.hopHeight || 0.18;
-
-          if (p < 0.20) {
-            // 1. 蓄力段：原地压扁，水平位移暂停
-            const c = p / 0.20;
-            stepDist = 0;
-            rig.bodyPivot.position.y = 0;
-            rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0.045, delta * 12);
-            sb.squash = -0.11 * Math.sin(c * Math.PI * 0.5);
-            sb.headPitch = 0.07 * c;
-            sb.tailWag = Math.sin(elapsed * 8 + a.phase) * 0.25;
-          } else if (p < 0.75) {
-            // 2. 腾空段：沿行进方向抛物线跳出一小步，身体拉长前倾 + 摇尾
-            const u = (p - 0.20) / 0.55;
-            const arc = 4 * u * (1 - u);
-            const airSpeed = baseSpeed * 1.82 * (0.45 + 0.85 * arc);
-            stepDist = dist > 0.05 ? Math.min(dist, airSpeed * delta) : 0;
-            rig.bodyPivot.position.y = arc * hopH;
-            rig.bodyPivot.rotation.x = 0.085 * (1 - 1.6 * u);
-            rig.bodyPivot.rotation.z =
-              (roam.hopCount % 2 === 0 ? 1 : -1) * Math.sin(u * Math.PI) * 0.055;
-            sb.squash = 0.095 * Math.sin(u * Math.PI);
-            sb.headPitch = -0.09 * arc;
-            sb.headRoll = (roam.hopCount % 2 === 0 ? 1 : -1) * 0.06 * arc;
-            sb.tailWag = Math.sin(elapsed * 15 + a.phase) * 0.62;
-          } else {
-            // 3. 落地回弹段：瞬间压扁回弹，水平位移停止
-            const v = (p - 0.75) / 0.25;
-            stepDist = 0;
-            rig.bodyPivot.position.y = 0;
-            rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0.02, delta * 12);
-            sb.squash = -0.075 * Math.sin(v * Math.PI);
-            sb.headPitch = 0.075 * Math.sin(v * Math.PI);
-            sb.tailWag = Math.sin(elapsed * 10 + a.phase) * 0.35;
-          }
-        } else {
-          // 站姿豆豆 & 程序化回退模型：连续轻快小跑
-          stepDist = Math.min(dist, baseSpeed * delta);
-        }
-
-        // 仅在实际前进时叠加位移与轻量排斥，确保坐姿蓄力/落地瞬间绝不滑步
-        if (stepDist > 0.0001) {
-          let repX = 0;
-          let repZ = 0;
-          for (const other of this.vipAnimals) {
-            if (other === a) continue;
-            const ox = pos.x - other.rig.root.position.x;
-            const oz = pos.z - other.rig.root.position.z;
-            const od = Math.hypot(ox, oz);
-            if (od > 0.001 && od < 1.15) {
-              const push = ((1.15 - od) / 1.15) * 1.45;
-              repX += (ox / od) * push;
-              repZ += (oz / od) * push;
-            }
-          }
-          for (const obs of GARDEN_OBSTACLES) {
-            const ox = pos.x - obs.x;
-            const oz = pos.z - obs.z;
-            const od = Math.hypot(ox, oz);
-            if (od > 0.001 && od < obs.r) {
-              const push = ((obs.r - od) / obs.r) * 2.2;
-              repX += (ox / od) * push;
-              repZ += (oz / od) * push;
-            }
-          }
-
-          const nx = pos.x + moveVec.x * stepDist + repX * delta;
-          const nz = pos.z + moveVec.z * stepDist + repZ * delta;
-          if (this._isValidRoamPoint(nx, nz)) {
-            pos.x = nx;
-            pos.z = nz;
-          } else if (Math.hypot(nx, nz) <= 9.4) {
-            // 若目标路径擦边接近障碍物，优先切向滑离避免卡死
-            const altX = pos.x + repX * delta;
-            const altZ = pos.z + repZ * delta;
-            if (this._isValidRoamPoint(altX, altZ)) {
-              pos.x = altX;
-              pos.z = altZ;
-            }
-          }
-        }
-
-        if (dist > 0.14) {
-          const heading = Math.atan2(moveVec.x, moveVec.z);
-          rig.root.rotation.y = this._lerpAngle(rig.root.rotation.y, heading, delta * 5.8);
-        }
-        roam.isMoving = true;
-        moved = true;
-      } else {
-        roam.isMoving = false;
-        roam.hopActive = false;
-        roam.hopClock = 0;
-        roam.pauseTimer = cfg.pauseMin + Math.random() * (cfg.pauseMax - cfg.pauseMin);
-      }
-    } else {
-      // 静止停顿期排斥推开：严格校验 _isValidRoamPoint 与障碍物避让，防止被同伴推入 Yao 或软垫靠枕
-      let pushX = 0;
-      let pushZ = 0;
-      for (const other of this.vipAnimals) {
-        if (other === a) continue;
-        const ox = pos.x - other.rig.root.position.x;
-        const oz = pos.z - other.rig.root.position.z;
-        const od = Math.hypot(ox, oz);
-        if (od > 0.001 && od < 1.05) {
-          const push = (1.05 - od) * delta * 1.15;
-          pushX += (ox / od) * push;
-          pushZ += (oz / od) * push;
-        }
-      }
-      for (const obs of GARDEN_OBSTACLES) {
-        const ox = pos.x - obs.x;
-        const oz = pos.z - obs.z;
-        const od = Math.hypot(ox, oz);
-        if (od > 0.001 && od < obs.r) {
-          const push = (obs.r - od) * delta * 2.0;
-          pushX += (ox / od) * push;
-          pushZ += (oz / od) * push;
-        }
-      }
-      if (pushX !== 0 || pushZ !== 0) {
-        const nx = pos.x + pushX;
-        const nz = pos.z + pushZ;
-        if (this._isValidRoamPoint(nx, nz)) {
-          pos.x = nx;
-          pos.z = nz;
-        }
-      }
+    this._separateVip(a, delta);
+    pos.y = this._computeGardenGroundY(a.id, pos.x, pos.z);
+    if (roam.pauseTimer > 0) return false;
+    const dx = target.x - pos.x;
+    const dz = target.z - pos.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance <= 0.10) {
+      roam.pauseTimer = cfg.pauseMin + Math.random() * (cfg.pauseMax - cfg.pauseMin);
+      return false;
     }
 
-    // 实时贴合地面 / 咪咪花朵软垫高度
-    const groundY = this._computeGardenGroundY(a.id, pos.x, pos.z);
-    pos.y = THREE.MathUtils.lerp(pos.y, groundY, Math.min(1, delta * 10));
-
-    // 行走表现（站姿豆豆四肢对角交替摆腿奔跑 / 程序化模型四腿交替迈步）
-    if (moved) {
-      if (rig.isGlb && a.id === 'doudou') {
-        roam.walkPhase += delta * 13.5;
-        const stride = Math.sin(roam.walkPhase);
-        const hop = Math.abs(stride);
-        rig.bodyPivot.position.y = hop * 0.075;
-        rig.bodyPivot.rotation.z = stride * 0.055;
-        rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0.05, delta * 8);
-        sb.walkAmp = 1.0;
-        sb.walkPhase = roam.walkPhase;
-        sb.squash = hop * 0.045 - 0.015;
-        sb.tailWag = Math.sin(elapsed * 16 + a.phase) * 0.9;
-        sb.headPitch = Math.sin(roam.walkPhase * 2) * 0.055;
-        sb.headYaw = distToCam < 10 ? this._computeHeadLookYaw(rig, camPos, 0.22) : 0;
-      } else if (!rig.isGlb) {
-        const walkFreq = a.id === 'doudou' ? 11.5 : a.id === 'mimi' ? 7.8 : 9.6;
-        const bounceH = a.id === 'mimi' ? 0.075 : 0.105;
-        rig.bodyPivot.position.y = Math.abs(Math.sin(elapsed * walkFreq + a.phase)) * bounceH;
-        rig.bodyPivot.rotation.z = Math.sin(elapsed * walkFreq + a.phase) * 0.09;
-        rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0.065, delta * 8);
-        if (rig.legs && rig.legs.length) {
-          rig.legs.forEach((lg, idx) => {
-            lg.rotation.x = Math.sin(elapsed * (walkFreq + 1.5) + (idx % 2 === 0 ? 0 : Math.PI)) * 0.44;
-          });
-        }
-      }
+    // 转身时先减速，始终沿身体的 +Z 前进。受阻时换目标，避免原地踏步。
+    const heading = Math.atan2(dx, dz);
+    const yaw = this._lerpAngle(rig.root.rotation.y, heading, delta * 8);
+    rig.root.rotation.y = yaw;
+    const alignment = Math.max(0, Math.cos(heading - yaw));
+    const speedRatio = alignment * (inSnow ? 1.55 : 1);
+    if (speedRatio < 0.08) return false;
+    const step = Math.min(distance, delta * cfg.speed * speedRatio);
+    const x = pos.x + Math.sin(yaw) * step;
+    const z = pos.z + Math.cos(yaw) * step;
+    if (!this._isValidRoamPoint(x, z)) {
+      this._pickNextRoamTarget(a);
+      return false;
     }
-
-    return moved;
+    pos.set(x, this._computeGardenGroundY(a.id, x, z), z);
+    this._animateVipWalk(a, elapsed, delta, speedRatio, sb);
+    if (distToCam < 10.5) sb.headYaw = this._computeHeadLookYaw(rig, camPos, 0.18);
+    if (a.id === 'xiaohei' && approaching) sb.headPitch -= 0.10;
+    return true;
   }
 
   _updateYaoBehavior(y, elapsed, delta) {
@@ -1345,8 +1175,7 @@ export class AnimalManager {
       a.actionState === 'idle'
     ) {
       a.lastAutoApproach = elapsed;
-      a.actionState = 'belly_roll';
-      a.actionTimer = 2.6;
+      a.roam.pauseTimer = 0;
       this.showBubble(a, this._pickRandom(a.config.bubbles.idle), 3.4, 'love');
     }
 
@@ -1398,40 +1227,7 @@ export class AnimalManager {
     }
 
     // --- 互动动作状态（兼容软体 GLB 盲盒模型与程序化回退模型） ---
-    if (a.actionState === 'snow_frolic') {
-      const hopAngle = elapsed * 2.8;
-      const fx = a.homePos.x + Math.sin(hopAngle) * 1.05;
-      const fz = a.homePos.z + Math.cos(hopAngle) * 0.85;
-      if (this._isValidRoamPoint(fx, fz)) {
-        const frolicTarget = this._tmpVecA.set(fx, this._computeGardenGroundY(a.id, fx, fz), fz);
-        rig.root.position.lerp(frolicTarget, delta * 5.5);
-      }
-      rig.root.rotation.y = this._lerpAngle(
-        rig.root.rotation.y,
-        Math.atan2(Math.cos(hopAngle), -Math.sin(hopAngle)),
-        delta * 6
-      );
-      const hop = Math.abs(Math.sin(elapsed * 12.5));
-      rig.bodyPivot.position.y = hop * 0.24;
-      rig.bodyPivot.rotation.z = Math.sin(elapsed * 11) * 0.13;
-      if (rig.isGlb) {
-        sb.squash = hop * 0.11 - 0.04;
-        sb.headPitch = -0.10 + Math.sin(elapsed * 12.5) * 0.12;
-        sb.headRoll = Math.sin(elapsed * 6.5) * 0.15;
-        sb.tailWag = Math.sin(elapsed * 22) * 1.0;
-      }
-      if (rig.headPivot) rig.headPivot.rotation.x = -0.15 + Math.sin(elapsed * 12.5) * 0.16;
-      if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(elapsed * 26) * 0.78;
-      if (rig.legs && rig.legs.length) {
-        rig.legs.forEach((lg, i) => {
-          lg.rotation.x = Math.sin(elapsed * 15 + (i % 2 === 0 ? 0 : Math.PI)) * 0.55;
-        });
-      }
-      if (rig.ears && rig.ears.length >= 2) {
-        rig.ears[0].rotation.z = 0.2 + Math.sin(elapsed * 12) * 0.15;
-        rig.ears[1].rotation.z = -0.2 - Math.sin(elapsed * 12) * 0.15;
-      }
-    } else if (a.actionState === 'belly_roll') {
+    if (a.actionState === 'belly_roll') {
       if (rig.isGlb) {
         // 小黑撒娇贴贴：大幅度欢快摇尾 + 歪头卖萌仰望镜头 + 贴地 Q 弹摆动
         const wiggle = Math.sin(elapsed * 7.4);
@@ -1457,11 +1253,7 @@ export class AnimalManager {
     } else if (a.actionState === 'snow_tiptoe') {
       const stepPhase = Math.sin(elapsed * 5.8);
       if (rig.isGlb) {
-        const lift = Math.abs(stepPhase);
-        rig.bodyPivot.position.y = lift * 0.095;
-        rig.bodyPivot.rotation.z = stepPhase * 0.12;
-        rig.bodyPivot.rotation.x = 0.04 + lift * 0.04;
-        sb.squash = lift * 0.07 - 0.04;
+        sb.squash = Math.abs(stepPhase) * 0.04 - 0.02;
         sb.headPitch = 0.10 + Math.sin(elapsed * 4.2) * 0.08;
         sb.headRoll = Math.sin(elapsed * 3.1) * 0.18;
         sb.tailWag = Math.sin(elapsed * 9.5) * 0.65;
@@ -1513,12 +1305,15 @@ export class AnimalManager {
         this.focusedAnimalId === a.id
           ? Math.atan2(camPos.x - rig.root.position.x, camPos.z - rig.root.position.z)
           : rig.root.rotation.y;
-      const back = this._tmpVecA.set(0, 0, -0.42).applyAxisAngle(this._upAxis, awayYaw);
-      const tx = rig.root.position.x + back.x * delta * 1.8;
-      const tz = rig.root.position.z + back.z * delta * 1.8;
+      const recoilSpeed = 0.756;
+      const back = this._tmpVecA.set(0, 0, -recoilSpeed).applyAxisAngle(this._upAxis, awayYaw);
+      const tx = rig.root.position.x + back.x * delta;
+      const tz = rig.root.position.z + back.z * delta;
       if (this._isValidRoamPoint(tx, tz)) {
         rig.root.position.x = tx;
         rig.root.position.z = tz;
+        rig.root.position.y = this._computeGardenGroundY(a.id, tx, tz);
+        this._animateVipWalk(a, elapsed, delta, -recoilSpeed / a.roam.cfg.speed, sb);
       }
       if (rig.isGlb) {
         // 小胆害羞：缩身压扁 + 低头歪脑 + 轻微不安摆尾
@@ -1549,19 +1344,18 @@ export class AnimalManager {
         rig.ears[1].rotation.z = -0.22;
       }
     } else if (a.actionState === 'bark') {
-      // 大胆停步面对镜头热情汪汪：快速仰头点头 + 螺旋桨甩尾 + 弹跳
+      // 大胆停步面对镜头热情汪汪：快速仰头点头 + 左右摇头甩尾
       const dx = camPos.x - rig.root.position.x;
       const dz = camPos.z - rig.root.position.z;
       if (dx * dx + dz * dz > 0.04) {
         rig.root.rotation.y = this._lerpAngle(rig.root.rotation.y, Math.atan2(dx, dz), delta * 5.5);
       }
       const barkWave = Math.abs(Math.sin(elapsed * 13));
-      rig.bodyPivot.position.y = barkWave * 0.16;
       if (rig.isGlb) {
-        rig.bodyPivot.rotation.x = -0.06 - barkWave * 0.08;
+        sb.headRoll = Math.sin(elapsed * 10) * 0.12;
         sb.squash = barkWave * 0.09 - 0.045;
         sb.headPitch = -0.12 - barkWave * 0.20;
-        sb.headYaw = this._computeHeadLookYaw(rig, camPos, 0.2);
+        sb.headYaw = this._computeHeadLookYaw(rig, camPos, 0.2) + Math.sin(elapsed * 9) * 0.15;
         sb.tailWag = Math.sin(elapsed * 21) * 1.0;
       }
       if (rig.headPivot) rig.headPivot.rotation.x = -0.22 - barkWave * 0.18;
@@ -1575,17 +1369,12 @@ export class AnimalManager {
         sb.headPitch = Math.sin(elapsed * 11) * 0.16;
         sb.headRoll = Math.sin(elapsed * 4.8) * 0.12;
         sb.tailWag = Math.sin(elapsed * 17) * 0.92;
-        if (a.id === 'doudou') {
-          a.roam.walkPhase += delta * 12;
-          sb.walkAmp = 0.35;
-          sb.walkPhase = a.roam.walkPhase;
-        }
       }
       if (rig.headPivot) rig.headPivot.rotation.x = Math.sin(elapsed * 11) * 0.18;
       if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(elapsed * 15) * 0.55;
     } else {
-      // 待机状态：5 只 VIP 全员秘密花园自由游走（坐姿 Q 弹小跳 / 豆豆四肢奔跑）
-      const moved = this._updateVipRoam(a, elapsed, delta, t, camPos, distToCam, sb);
+      // 雪天绕圈也使用普通四足步态和同一套避障。
+      const moved = this._updateVipRoam(a, elapsed, delta, camPos, distToCam, sb);
 
       // 停步待机 / 聚焦特写时的分角色局部表情驱动（头颈微动、歪头杀、眼神交流与摇尾）
       if (rig.isGlb && !moved) {
@@ -1600,7 +1389,6 @@ export class AnimalManager {
           sb.tailWag = Math.sin(t * 1.9) * 0.42; // 优雅慢扫尾巴
           if (this.currentWeather === 'snow') {
             const lift = Math.abs(Math.sin(elapsed * 5.2));
-            rig.bodyPivot.position.y = lift * 0.065;
             sb.squash = lift * 0.06 - 0.03;
             sb.headPitch = 0.09;
           }
@@ -1628,11 +1416,6 @@ export class AnimalManager {
             this.currentWeather === 'snow'
               ? Math.sin(elapsed * 18 + a.phase) * 0.95
               : Math.sin(t * 5.2) * 0.45;
-          if (this.currentWeather === 'snow') {
-            const hop = Math.abs(Math.sin(elapsed * 8.2));
-            rig.bodyPivot.position.y = hop * 0.13;
-            sb.squash = hop * 0.08 - 0.03;
-          }
         } else if (a.id === 'dadan') {
           sb.breath = Math.sin(t * 2.4) * 0.026;
           // 站岗巡逻停步时抬头左右巡视，聚焦时锁定温柔眼神
@@ -1641,11 +1424,6 @@ export class AnimalManager {
           sb.headRoll = Math.sin(t * 0.8) * 0.06;
           sb.tailWag = Math.sin(t * 5.6) * 0.52;
         }
-      }
-
-      // 飘雪天气下的额外小彩蛋弹跳（程序化回退模型）
-      if (code === 'shy_giant_baby' && this.currentWeather === 'snow' && !moved && !rig.isGlb) {
-        rig.bodyPivot.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.12;
       }
 
       if (code === 'kneading_sweetheart' && !rig.isGlb) {

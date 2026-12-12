@@ -14,70 +14,90 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 
 export const MODEL_TARGET_HEIGHT = {
   yao: 1.72,
-  dadan: 1.02,
+  dadan: 0.96,
   doudou: 0.92,
-  xiaodan: 0.86,
-  mimi: 0.64,
-  xiaohei: 0.64,
+  xiaodan: 0.78,
+  mimi: 0.58,
+  xiaohei: 0.56,
 };
 
-/**
- * 朝向校准偏移（弧度）：将每个模型的正脸对齐到本地 +Z（面向镜头 / 行进方向）
- */
+// 用前、后爪中心连线确定身体朝向。将旋转烘入网格，让着色器的 Z 轴也是前进方向。
+const radians = THREE.MathUtils.degToRad;
 export const MODEL_YAW_OFFSET = {
   yao: 0,
-  mimi: 0,
-  xiaohei: 0,
+  mimi: radians(52.9),
+  xiaohei: radians(33),
   doudou: 0,
-  xiaodan: 0,
-  dadan: 0,
+  xiaodan: radians(33.4),
+  dadan: radians(34),
 };
 
-/**
- * 分角色软体解剖分区参数（基于 6 个 GLB 实际顶点切片分布精确标定）
- * - headBand: [smoothstep 起点 normY, 终点 normY]
- * - headPivotNorm: [nx, ny, nz] 颈部旋转枢轴，保证转头/歪头丝滑无撕裂
- * - enableWalk: 1 表示启用四足对角摆腿（仅站姿长腿豆豆）
- * - enableWave: 1 表示启用右侧小手招手（仅小园长 Yao）
- */
+// X、Z 为半宽、半深的倍数，Y 为身高比例。新模型原本都在侧身回望。
+// spineX 是校正头部前的四爪中线。校正后重新计算包围盒，左右爪分居 X = 0 两侧。
 const SOFTBODY_PROFILE = {
-  yao: {
-    headBand: [0.56, 0.72],
-    headPivotNorm: [0.0, 0.58, 0.0],
-    enableWalk: 0.0,
-    enableWave: 1.0,
-  },
-  doudou: {
-    headBand: [0.58, 0.76],
-    headPivotNorm: [0.0, 0.62, 0.52],
-    enableWalk: 1.0,
-    enableWave: 0.0,
-  },
+  yao: { headBand: [0.56, 0.72], headPivotNorm: [0, 0.58, 0] },
   mimi: {
-    headBand: [0.50, 0.74],
-    headPivotNorm: [0.0, 0.54, 0.08],
-    enableWalk: 0.0,
-    enableWave: 0.0,
+    headBand: [0.46, 0.65], headPivotNorm: [0, 0.55, 0.64],
+    spineX: -0.13, tailZ: -0.40, headX: 0.14, headYaw: -44,
   },
   xiaohei: {
-    headBand: [0.50, 0.74],
-    headPivotNorm: [0.0, 0.54, 0.08],
-    enableWalk: 0.0,
-    enableWave: 0.0,
+    headBand: [0.51, 0.69], headPivotNorm: [0, 0.61, 0.71],
+    spineX: -0.17, tailZ: -0.42, headX: 0.19, headYaw: -24,
+  },
+  doudou: {
+    headBand: [0.58, 0.76], headPivotNorm: [0, 0.62, 0.52],
+    tailZ: -0.46,
   },
   xiaodan: {
-    headBand: [0.50, 0.74],
-    headPivotNorm: [0.0, 0.54, 0.08],
-    enableWalk: 0.0,
-    enableWave: 0.0,
+    headBand: [0.32, 0.49], headPivotNorm: [0, 0.51, 0.54],
+    spineX: -0.06, tailZ: -0.65, headX: 0.06, headYaw: -32,
   },
   dadan: {
-    headBand: [0.50, 0.74],
-    headPivotNorm: [0.0, 0.54, 0.08],
-    enableWalk: 0.0,
-    enableWave: 0.0,
+    headBand: [0.43, 0.59], headPivotNorm: [0, 0.58, 0.63],
+    spineX: -0.07, tailZ: -0.76, headX: 0.25, headYaw: -22,
   },
 };
+
+function alignStandingMesh(geometry, id) {
+  const yaw = MODEL_YAW_OFFSET[id];
+  if (!yaw) return;
+  // Meshopt 的有符号定点坐标旋转后可能超出 [-1, 1]，先解成浮点再旋转。
+  const source = geometry.attributes.position;
+  const positions = new THREE.Float32BufferAttribute(new Float32Array(source.count * 3), 3);
+  const point = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const bounds = new THREE.Box3();
+  for (let i = 0; i < source.count; i++) {
+    point.fromBufferAttribute(source, i).applyAxisAngle(up, yaw);
+    positions.setXYZ(i, point.x, point.y, point.z);
+    bounds.expandByPoint(point);
+  }
+  const { headBand, headPivotNorm, headX, headYaw, spineX } = SOFTBODY_PROFILE[id];
+  const center = bounds.getCenter(new THREE.Vector3());
+  const size = bounds.getSize(new THREE.Vector3());
+  const pivot = center.clone();
+  pivot.x += headX * size.x / 2;
+  pivot.z += headPivotNorm[2] * size.z / 2;
+  const normals = geometry.attributes.normal;
+  const normal = new THREE.Vector3();
+  for (let i = 0; i < positions.count; i++) {
+    point.fromBufferAttribute(positions, i);
+    const y = (point.y - bounds.min.y) / size.y;
+    const z = 2 * (point.z - center.z) / size.z;
+    const weight = THREE.MathUtils.smoothstep(y, ...headBand) * THREE.MathUtils.smoothstep(z, 0.06, 0.38);
+    const turn = radians(headYaw) * weight;
+    point.sub(pivot).applyAxisAngle(up, turn).add(pivot);
+    point.x += (spineX - headX) * size.x * 0.5 * weight;
+    positions.setXYZ(i, point.x, point.y, point.z);
+    if (normals) {
+      normal.fromBufferAttribute(normals, i).applyAxisAngle(up, yaw + turn).normalize();
+      normals.setXYZ(i, normal.x, normal.y, normal.z);
+    }
+  }
+  geometry.setAttribute('position', positions);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+}
 
 const SOFTBODY_VERTEX_UNIFORMS = /* glsl */ `
 #include <common>
@@ -94,6 +114,8 @@ uniform float uHeadRoll;
 uniform float uTailWag;
 uniform float uWalkPhase;
 uniform float uWalkAmp;
+uniform float uTailZ;
+uniform vec3 uGait;
 uniform float uWaveAmp;
 uniform float uWavePhase;
 uniform float uEnableWalk;
@@ -112,22 +134,29 @@ const SOFTBODY_VERTEX_DEFORM = /* glsl */ `
   float breathBand = clamp((normY - 0.22) / 0.50, 0.0, 1.0);
   float breathMask = sin(breathBand * 3.14159265)
                    * smoothstep(0.18, 0.26, normY)
-                   * smoothstep(0.76, 0.66, normY);
+                   * (1.0 - smoothstep(0.66, 0.76, normY));
   transformed.xz += (transformed.xz - uGeoCenter.xz) * (uBreath * breathMask);
 
-  // 2. 站姿四足对角交替摆腿与微抬爪（仅 doudou 启用，脚底永不穿地）
+  // 2. 对角两爪同相。前摆时抬爪，回摆时支撑，躯干起伏不抬高支撑脚。
   if (uEnableWalk > 0.5 && uWalkAmp > 0.0001) {
-    float legMask = smoothstep(0.50, 0.18, normY) * smoothstep(-0.56, -0.36, normZ);
-    float diagSign = clamp(normX * 5.0, -1.0, 1.0) * clamp((normZ - 0.12) * 4.0, -1.0, 1.0);
-    float legSwing = sin(uWalkPhase) * diagSign * uWalkAmp * legMask;
-    transformed.z += legSwing * sbSafeSize.z * 0.145;
-    transformed.y += max(0.0, legSwing) * sbSafeSize.y * 0.095;
+    float legMask = 1.0 - smoothstep(0.16, 0.48, normY);
+    legMask *= smoothstep(uTailZ - 0.20, uTailZ - 0.08, normZ);
+    float side = smoothstep(-0.07, 0.07, normX) * 2.0 - 1.0;
+    float endPair = smoothstep(-0.08, 0.20, normZ) * 2.0 - 1.0;
+    float diagonal = side * endPair;
+    float swing = sin(uWalkPhase);
+    float lift = max(0.0, cos(uWalkPhase) * diagonal);
+    float amplitude = uWalkAmp * sbSafeSize.y;
+    transformed.z += asin(0.95 * swing) / 1.25324 * diagonal * legMask * amplitude * uGait.x;
+    transformed.y += lift * lift * legMask * amplitude * 0.082;
+    float torso = smoothstep(0.10, 0.52, normY) * amplitude;
+    transformed.y += (1.0 - swing * swing) * torso * uGait.y;
+    transformed.x += swing * torso * uGait.z;
   }
 
-  // 3. 后半身与尾巴区域高频摇尾巴（精准限定于下后部，不影响后脑勺）
-  float tailMask = smoothstep(-0.10, -0.55, normZ)
-                 * smoothstep(0.05, 0.35, normY)
-                 * smoothstep(0.60, 0.40, normY);
+  // 3. 尾根向尾尖逐渐增大摆幅，避开后腿和背部。
+  float tailMask = (1.0 - smoothstep(uTailZ - 0.24, uTailZ, normZ))
+                 * smoothstep(0.13, 0.30, normY) * uEnableWalk;
   float tailSwing = uTailWag * tailMask;
   transformed.x += tailSwing * sbSafeSize.x * 0.15;
   transformed.y += abs(tailSwing) * sbSafeSize.y * 0.024;
@@ -136,7 +165,7 @@ const SOFTBODY_VERTEX_DEFORM = /* glsl */ `
   if (uEnableWave > 0.5 && uWaveAmp > 0.0001) {
     float armMask = smoothstep(0.50, 0.68, normX)
                   * smoothstep(0.31, 0.39, normY)
-                  * smoothstep(0.58, 0.50, normY)
+                  * (1.0 - smoothstep(0.50, 0.58, normY))
                   * smoothstep(-0.46, -0.18, normZ);
     if (armMask > 0.001) {
       vec3 armPivot = vec3(
@@ -155,6 +184,7 @@ const SOFTBODY_VERTEX_DEFORM = /* glsl */ `
 
   // 5. 头部/颈部自然转头、歪头杀与点头（围绕真实颈部枢轴，过渡丝滑无撕裂）
   float headMask = smoothstep(uHeadBand.x, uHeadBand.y, normY);
+  if (uEnableWalk > 0.5) headMask *= smoothstep(0.06, 0.38, normZ);
   if (headMask > 0.001) {
     vec3 headPivot = vec3(
       uGeoCenter.x + uHeadPivotNorm.x * sbSafeSize.x * 0.5,
@@ -200,7 +230,7 @@ function getGlbLoader() {
   return _sharedLoader;
 }
 
-function createSoftBodyUniforms() {
+function createSoftBodyUniforms(gait, height) {
   return {
     uBreath: { value: 0 },
     uSquash: { value: 0 },
@@ -210,6 +240,10 @@ function createSoftBodyUniforms() {
     uTailWag: { value: 0 },
     uWalkPhase: { value: 0 },
     uWalkAmp: { value: 0 },
+    // 一次支撑跨半周期，前后摆幅之和等于这段时间的行程。
+    uGait: { value: gait ? new THREE.Vector3(
+      Math.PI * gait.speed / (2 * gait.walkFreq * height), gait.bob, gait.sway
+    ) : new THREE.Vector3() },
     uWaveAmp: { value: 0 },
     uWavePhase: { value: 0 },
   };
@@ -226,7 +260,7 @@ function injectSoftBodyShader(mat, mesh, id, sharedUniforms) {
   const gCenter = gBox ? gBox.getCenter(new THREE.Vector3()) : new THREE.Vector3(0, 0, 0);
   const profile = SOFTBODY_PROFILE[id] || SOFTBODY_PROFILE.mimi;
 
-  mat.customProgramCacheKey = () => 'glb-softbody-v1';
+  mat.customProgramCacheKey = () => 'glb-softbody-v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGeoMin = { value: gMin };
     shader.uniforms.uGeoSize = { value: gSize };
@@ -239,8 +273,10 @@ function injectSoftBodyShader(mat, mesh, id, sharedUniforms) {
         profile.headPivotNorm[2]
       ),
     };
-    shader.uniforms.uEnableWalk = { value: profile.enableWalk };
-    shader.uniforms.uEnableWave = { value: profile.enableWave };
+    shader.uniforms.uEnableWalk = { value: id === 'yao' ? 0 : 1 };
+    shader.uniforms.uEnableWave = { value: id === 'yao' ? 1 : 0 };
+    shader.uniforms.uTailZ = { value: profile.tailZ ?? 0 };
+    shader.uniforms.uGait = sharedUniforms.uGait;
 
     shader.uniforms.uBreath = sharedUniforms.uBreath;
     shader.uniforms.uSquash = sharedUniforms.uSquash;
@@ -293,12 +329,13 @@ function disposeGroupChildren(group) {
  * 对 GLB 模型进行 Pop Mart 哑光手办 PBR 校准、深色毛孩子面部提亮、
  * 包围盒等比缩放居中贴地归一化，并注入分区软体形变顶点 Shader
  */
-function normalizeGlbModel(sceneRoot, id, rootScaleY = 1) {
-  const yawOffset = MODEL_YAW_OFFSET[id] || 0;
-  sceneRoot.rotation.y = yawOffset;
+function normalizeGlbModel(sceneRoot, id, rootScaleY, gait) {
+  sceneRoot.traverse((obj) => {
+    if (obj.isMesh) alignStandingMesh(obj.geometry, id);
+  });
 
   const isDarkPet = id === 'doudou' || id === 'xiaohei';
-  const shaderUniforms = createSoftBodyUniforms();
+  const shaderUniforms = createSoftBodyUniforms(gait, MODEL_TARGET_HEIGHT[id]);
 
   // 先做等比缩放、X/Z 居中与脚底贴齐 y = 0 归一化
   const holder = new THREE.Group();
@@ -331,6 +368,8 @@ function normalizeGlbModel(sceneRoot, id, rootScaleY = 1) {
     if (!obj.isMesh) return;
     obj.castShadow = true;
     obj.receiveShadow = true;
+    obj.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    injectSoftBodyShader(obj.customDepthMaterial, obj, id, shaderUniforms);
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
@@ -349,7 +388,7 @@ function normalizeGlbModel(sceneRoot, id, rootScaleY = 1) {
         mat.envMapIntensity = isDarkPet ? 1.12 : 0.85;
       }
       // 豆豆极柔和暖暗部提亮，确保逆光正面五官清晰不糊黑
-      if (id === 'doudou' && 'emissive' in mat) {
+      if (isDarkPet && 'emissive' in mat) {
         mat.emissive = new THREE.Color(0x16100d);
         mat.emissiveIntensity = 0.24;
       }
@@ -384,7 +423,7 @@ export async function loadAndAttachGlbModel(entity) {
     const rig = entity.rig;
     const rootScaleY = rig.root.scale.y || 1;
     const { holder, shaderUniforms, localHeight, localWidth, localDepth, worldHeight } =
-      normalizeGlbModel(gltf.scene, id, rootScaleY);
+      normalizeGlbModel(gltf.scene, id, rootScaleY, entity.roam?.cfg);
 
     // 清空原有程序化网格并挂入标准化后的盲盒 GLB 模型
     disposeGroupChildren(rig.bodyPivot);
