@@ -8,6 +8,8 @@ export const pools = {
   koi: [-39.8, 4.8, 2.7, 2.46],
   ice: [-31, -42.6, 2.72, 3.46],
 };
+// Swim opposite one another on the open side of the lake, east of the arched bridge.
+export const swanRoute = [pools.lake[0] + 1.15, pools.lake[1], 1, 1.2];
 export const waterY = -0.085;
 export const basinFor = {
   hippo: 'oasis',

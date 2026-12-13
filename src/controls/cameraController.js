@@ -298,6 +298,7 @@ export class CameraController {
       .multiplyScalar(scale)
       .add(root.position);
     const wet = ['hippo', 'capybara', 'sea_otter', 'duckling', 'swan', 'koi'].includes(animal.speciesId);
+    const swan = animal.speciesId === 'swan';
     if (wet) base.y += size.y * 0.11;
     const w = window.innerWidth,
       h = window.innerHeight;
@@ -312,10 +313,13 @@ export class CameraController {
     const ray = new THREE.Raycaster();
     ray.camera = this.camera;
     const world = [];
+    const scenery = [];
     for (const child of root.parent.children) {
       if (child === root || !(child.userData.wild || child.name === 'park scenery')) continue;
       child.traverse((obj) => {
-        if (obj.isMesh && obj.material.visible && !obj.material.transparent) world.push(obj);
+        if (!obj.isMesh || !obj.material.visible || obj.material.transparent) return;
+        world.push(obj);
+        if (swan && child.name === 'park scenery') scenery.push(obj);
       });
     }
     const offset = new THREE.Vector3();
@@ -325,9 +329,26 @@ export class CameraController {
       targets.push(base.clone().add(new THREE.Vector3(0, -size.y * 0.32, 0)));
     const side = ['peacock', 'owl'].includes(animal.speciesId) ? 0.09 : 0.51;
     const elevation = animal.variant === 'slider' ? 0.72 : wet ? 0.49 : 0.265;
-    search: for (const up of [elevation, 0.68, 1.03]) {
-      for (const turn of [side, -side, 0, 1.02, -1.02, 1.5, -1.5, Math.PI]) {
-        const a = root.rotation.y + turn;
+    let shiftX = portrait ? 0 : Math.min(193, w * 0.202);
+    // At the west end of the route there are 2.1 m to the rail. Leave a margin
+    // and aim the left frustum plane parallel to the bridge for the whole lap.
+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    if (swan) {
+      base.x = root.position.x;
+      base.z = root.position.z;
+      shiftX = Math.max(shiftX, (w - (1.85 * h) / (distance * halfHeight)) / 2);
+    }
+    const leftSlope = ((w - 2 * shiftX) / h) * halfHeight;
+    const shiftY = h * (portrait ? (w > 760 && h < 930 ? 0.31 : 0.281) : 0.075);
+    this.camera.setViewOffset(w, h, shiftX, shiftY, w, h);
+    // Check the visible frame after the card offset, only when choosing a lake view.
+    const probe = swan ? this.camera.clone() : null;
+    search: for (const up of [swan ? 0.61 : elevation, 0.68, 1.03]) {
+      const turns = swan
+        ? [-Math.atan(leftSlope * Math.cos(up))]
+        : [side, -side, 0, 1.02, -1.02, 1.5, -1.5, Math.PI];
+      for (const turn of turns) {
+        const a = swan ? turn : root.rotation.y + turn;
         offset
           .set(Math.sin(a) * Math.cos(up), Math.sin(up), Math.cos(a) * Math.cos(up))
           .multiplyScalar(distance);
@@ -339,19 +360,22 @@ export class CameraController {
           ray.far = eye.distanceTo(target) - 0.08;
           return ray.intersectObjects(world, false).length === 0;
         });
-        if (clear) break search;
+        if (!clear) continue;
+        if (probe) {
+          probe.position.copy(eye);
+          probe.lookAt(base);
+          probe.updateMatrixWorld();
+          ray.far = Math.min(distance * 0.72, eye.y - 0.05);
+          const edges = [[-0.92, 0], [0.92, 0], [-0.88, -0.85], [0, -0.9], [0.88, -0.85]];
+          if (edges.some(([x, y]) => {
+            ray.setFromCamera(new THREE.Vector2(x, y), probe);
+            return ray.intersectObjects(scenery, false).length > 0;
+          })) continue;
+        }
+        break search;
       }
     }
     this.controls.minDistance = 0.72;
-    const shiftX = portrait ? 0 : Math.min(193, w * 0.202);
-    this.camera.setViewOffset(
-      w,
-      h,
-      shiftX,
-      h * (portrait ? (w > 760 && h < 930 ? 0.31 : 0.281) : 0.075),
-      w,
-      h
-    );
     return { camPos: base.clone().add(offset), lookTarget: base };
   }
 
@@ -381,7 +405,8 @@ export class CameraController {
     if (this.wildFrame) {
       const root = this.wildFrame.rig.root;
       const change = root.position.clone().sub(this.followPosition);
-      const yaw = root.rotation.y - this.followYaw;
+      // Follow the swan's translation without swinging the camera through the bridge.
+      const yaw = this.wildFrame.speciesId === 'swan' ? 0 : root.rotation.y - this.followYaw;
       const follow = (eye, target) => {
         eye.sub(target).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
         target.add(change);

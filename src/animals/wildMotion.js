@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { pools, waterY, basinFor, clearGround, lookout, owlPerch } from '../scene/habitats.js';
+import { pools, swanRoute, waterY, basinFor, clearGround, lookout, owlPerch } from '../scene/habitats.js';
 import { getTerrainHeight, slidePoint, slideSlope } from '../scene/world.js';
 
 const { sin, cos, PI, atan2, hypot } = Math;
@@ -26,13 +26,14 @@ const immersion = { hippo: 0.82, capybara: 0.46, sea_otter: 0.22, duckling: 0.19
 function swim(a, t) {
   const id = a.speciesId,
     n = a.index;
-  const [cx, cz, rx, rz] = pools[basinFor[id]];
+  const swan = id === 'swan';
+  const [cx, cz, rx, rz] = swan ? swanRoute : pools[basinFor[id]];
   const p = a.rig.root.position;
-  if (id === 'koi' || id === 'swan' || id === 'duckling') {
+  if (id === 'koi' || swan || id === 'duckling') {
     const duck = id === 'duckling';
     const phase = t * (id === 'koi' ? 0.82 : duck ? 0.39 : 0.305) - (duck ? n * 0.79 : n * PI);
-    const u = rx * (duck ? 0.37 : 0.492),
-      v = rz * (duck ? 0.42 : 0.471);
+    const u = swan ? rx : rx * (duck ? 0.37 : 0.492),
+      v = swan ? rz : rz * (duck ? 0.42 : 0.471);
     p.x = cx + (duck ? -1.82 : 0) + cos(phase) * u;
     p.z = cz + sin(phase) * v;
     a.rig.root.rotation.y = atan2(-u * sin(phase), v * cos(phase));
