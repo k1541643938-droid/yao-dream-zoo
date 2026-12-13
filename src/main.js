@@ -404,7 +404,9 @@ class DreamZooApp {
       this.raycaster.setFromCamera(this.pointerNdc, this.camera);
       const hits = this.raycaster.intersectObjects(this.animalManager.pickMeshes, false);
       if (!hits.length) return null;
-      const aid = hits[0].object.userData.animalId;
+      const nearest=hits.find(hit=>hit.object.parent.visible);
+      if(!nearest) return null;
+      const aid = nearest.object.userData.animalId;
       return this.animalManager.byId.get(aid) || null;
     };
 
@@ -500,7 +502,7 @@ class DreamZooApp {
     const delta = Math.min(this.clock.getDelta(), 0.05);
     const elapsed = this.clock.elapsedTime;
 
-    this.world.update(elapsed, delta);
+    this.world.update(elapsed, delta, this.camera);
     this.train.update(delta);
     this.cameraController.update(delta);
     this.sky.update(elapsed, delta, this.cameraController.getFocusCenter(), this.camera.position);

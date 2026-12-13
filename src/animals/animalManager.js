@@ -1,3 +1,5 @@
+import { prepareWild, moveWild } from './wildMotion.js';
+import { basinFor, waterY } from '../scene/habitats.js';
 import * as THREE from 'three';
 import { VIP_PETS } from '../../config/vipPets.js';
 import { WILD_SPECIES } from '../../config/zooAnimals.js';
@@ -347,7 +349,8 @@ export class AnimalManager {
       sp.instances.forEach((inst, idx) => {
         const rig = buildWildAnimalModel(sp.speciesId, inst.variant || 'default');
         const [x, yOff, z] = inst.pos;
-        const baseY = sp.speciesId === 'pigeon' ? yOff : getTerrainHeight(x, z) + yOff;
+        const baseY = sp.speciesId === 'pigeon' ? yOff :
+          basinFor[sp.speciesId] ? waterY : getTerrainHeight(x,z) + yOff;
         rig.root.position.set(x, baseY, z);
         rig.root.rotation.y = inst.rotY || 0;
         rig.root.scale.setScalar(inst.scale || 1);
@@ -385,7 +388,11 @@ export class AnimalManager {
           bubbleHeight: sp.speciesId === 'giraffe' ? 4.3 : sp.speciesId === 'elephant' ? 2.8 : 1.7,
         };
 
-        this._registerPickables(rig.root, animal, 1.05, 0.75);
+        prepareWild(animal, idx);
+        this._registerPickables(rig.root, animal, 1, rig.center.y);
+        const hit = this.pickMeshes.at(-1);
+        hit.position.copy(rig.center);
+        hit.scale.copy(rig.size).multiplyScalar(.58).max(new THREE.Vector3(.36,.36,.36));
         this.animals.push(animal);
         this.byId.set(animal.id, animal);
         counter++;
@@ -576,6 +583,7 @@ export class AnimalManager {
       msg = this._pickRandom(animal.config.bubbles);
       this.soundEngine.playAnimalSound(animal.config.soundType);
       this.particles.emitBurst(pos, 'heart', 7);
+      if (basinFor[animal.speciesId]) this._splash(animal);
       if (animal.speciesId === 'elephant' && animal.rig.trunkPivot) {
         const tip = animal.rig.trunkTipLocal.clone().applyMatrix4(animal.rig.trunkPivot.matrixWorld);
         const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(animal.rig.root.quaternion);
@@ -641,6 +649,7 @@ export class AnimalManager {
       } else {
         animal.actionState = 'eat_happy';
         animal.actionTimer = 2.8;
+        if (basinFor[animal.speciesId]) this._splash(animal);
         msg = isFav
           ? `最爱的${snackDef.name}！幸福感拉满 ✨`
           : `吧唧吧唧~谢谢你的${snackDef.name}！`;
@@ -684,6 +693,11 @@ export class AnimalManager {
         continue;
       }
 
+      if (!a.isVip) {
+        this._updateWildBehavior(a, elapsed, delta);
+        continue;
+      }
+
       if (rig.isGlb) {
         // GLB 软体模型脚底由 Shader 锚定 y = 0，避免待机上下漂移或穿地
         rig.bodyPivot.position.y = THREE.MathUtils.lerp(rig.bodyPivot.position.y, 0, Math.min(1, delta * 12));
@@ -706,11 +720,7 @@ export class AnimalManager {
         rig.tailPivot.rotation.y = Math.sin(t * 2.6) * 0.25;
       }
 
-      if (a.isVip) {
-        this._updateVipBehavior(a, elapsed, delta, t, camPos);
-      } else {
-        this._updateWildBehavior(a, elapsed, delta, t);
-      }
+      this._updateVipBehavior(a, elapsed, delta, t, camPos);
     }
 
     this._updateBubbles(delta);
@@ -1450,118 +1460,14 @@ export class AnimalManager {
     }
   }
 
-  _updateWildBehavior(a, elapsed, delta, t) {
-    const rig = a.rig;
-    const sp = a.speciesId;
+  _updateWildBehavior(a, elapsed, delta) {
+    moveWild(this, a, elapsed, delta);
+  }
 
-    if (a.actionState === 'happy_bounce' || a.actionState === 'eat_happy') {
-      rig.bodyPivot.position.y = Math.abs(Math.sin(elapsed * 10)) * 0.28;
-    }
-
-    switch (sp) {
-      case 'giraffe':
-        rig.headPivot.rotation.x = 0.18 + Math.sin(t * 0.65) * 0.34;
-        break;
-      case 'elephant':
-        if (rig.trunkPivot) {
-          rig.trunkPivot.rotation.x = -0.25 + Math.sin(t * 1.9) * 0.35;
-          a.sprayCooldown -= delta;
-          if (a.sprayCooldown <= 0) {
-            a.sprayCooldown = 7 + Math.random() * 6;
-            const tip = this._tmpVecA.copy(rig.trunkTipLocal).applyMatrix4(rig.trunkPivot.matrixWorld);
-            const fwd = this._tmpVecB.set(0, 0, 1).applyQuaternion(rig.root.quaternion);
-            this.particles.emitWaterSpray(tip, fwd);
-          }
-        }
-        break;
-      case 'hippo':
-      case 'capybara':
-      case 'sea_otter':
-        rig.bodyPivot.position.y = Math.sin(t * 1.8) * 0.055;
-        if (sp === 'sea_otter' && rig.legs.length >= 2) {
-          rig.legs[0].position.y = 0.36 + Math.sin(t * 4) * 0.03;
-          rig.legs[1].position.y = 0.36 + Math.cos(t * 4) * 0.03;
-        }
-        break;
-      case 'meerkat':
-        rig.headPivot.rotation.y = Math.sin(t * 2.8) * 0.72;
-        break;
-      case 'panda':
-        if (a.variant === 'rolling') {
-          rig.bodyPivot.rotation.z = elapsed * 1.35 + a.phase;
-          rig.bodyPivot.position.y = 0.18 + Math.abs(Math.sin(elapsed * 2.7)) * 0.08;
-        } else {
-          rig.headPivot.rotation.x = Math.sin(t * 3.5) * 0.12;
-        }
-        break;
-      case 'red_panda':
-        rig.legs.forEach((arm, idx) => {
-          arm.rotation.z = (idx === 0 ? 1 : -1) * (0.2 + Math.sin(t * 3.2) * 0.25);
-        });
-        break;
-      case 'penguin':
-        if (a.variant === 'slider') {
-          const cycle = (elapsed * 0.42 + a.phase) % 1;
-          const slideDist = cycle * 4.1;
-          const dir = this._tmpVecA.set(Math.sin(a.homeRotY), 0, Math.cos(a.homeRotY));
-          rig.root.position.copy(a.homePos).addScaledVector(dir, slideDist - 1.6);
-          rig.root.position.y = getTerrainHeight(a.homePos.x, a.homePos.z) + Math.max(0, (1 - cycle) * 1.75);
-          rig.bodyPivot.rotation.x = 1.28;
-        } else {
-          rig.bodyPivot.rotation.z = Math.sin(t * 5.2) * 0.18;
-          rig.wings.forEach((w, idx) => {
-            w.rotation.z = (idx === 0 ? 0.35 : -0.35) + Math.sin(t * 5.2) * 0.22;
-          });
-        }
-        break;
-      case 'seal':
-        rig.wings.forEach((fl, idx) => {
-          fl.rotation.y = (idx === 0 ? 1 : -1) * (0.35 + Math.abs(Math.sin(t * 6.5)) * 0.65);
-        });
-        break;
-      case 'swan':
-      case 'duckling':
-      case 'koi': {
-        const rad = sp === 'koi' ? 1.45 : sp === 'swan' ? 2.1 : 1.7;
-        const spd = sp === 'koi' ? 0.85 : 0.36;
-        const ang = elapsed * spd + a.phase;
-        rig.root.position.x = a.homePos.x + Math.cos(ang) * rad;
-        rig.root.position.z = a.homePos.z + Math.sin(ang) * rad;
-        rig.root.rotation.y = -ang;
-        if (sp === 'koi' && rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(elapsed * 12) * 0.45;
-        break;
-      }
-      case 'lop_rabbit':
-        rig.bodyPivot.position.y = Math.abs(Math.sin(t * 4.4)) * 0.26;
-        rig.wings.forEach((ear, idx) => {
-          ear.rotation.z = (idx === 0 ? 0.25 : -0.25) + Math.sin(t * 4.4) * 0.22;
-        });
-        break;
-      case 'peacock':
-        if (rig.tailPivot) {
-          rig.tailPivot.rotation.z = Math.sin(t * 2.2) * 0.08;
-          rig.tailPivot.rotation.x = Math.sin(t * 6.0) * 0.04;
-        }
-        break;
-      case 'owl':
-        rig.headPivot.rotation.y = Math.sin(t * 0.9) * 0.95;
-        break;
-      case 'pigeon': {
-        const meta = a.instanceMeta;
-        const ang = elapsed * (meta.orbitSpeed || 0.45) + (meta.orbitPhase || 0);
-        const r = meta.orbitRadius || 9;
-        rig.root.position.x = meta.pos[0] + Math.cos(ang) * r;
-        rig.root.position.z = meta.pos[2] + Math.sin(ang) * r;
-        rig.root.position.y = meta.pos[1] + Math.sin(elapsed * 1.8 + a.phase) * 0.65;
-        rig.root.rotation.y = -ang;
-        const flap = Math.sin(elapsed * 11 + a.phase) * 0.58;
-        if (rig.wings[0]) rig.wings[0].rotation.z = flap;
-        if (rig.wings[1]) rig.wings[1].rotation.z = -flap;
-        break;
-      }
-      default:
-        break;
-    }
+  _splash(animal) {
+    const p = animal.rig.root.position.clone();
+    p.y = waterY + 0.07;
+    this.particles.emitWaterSpray(p, new THREE.Vector3(0, 0, 1).applyQuaternion(animal.rig.root.quaternion));
   }
 
   _updateBubbles(delta) {

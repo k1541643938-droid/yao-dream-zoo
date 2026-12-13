@@ -94,7 +94,7 @@ export class SkyAndWeatherSystem {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0005;
-    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight,this.sunLight.target);
 
     this.scene.fog = new THREE.FogExp2('#d9f0fa', 0.0046);
   }
@@ -241,6 +241,7 @@ export class SkyAndWeatherSystem {
     this.currentTime = presetId;
     if (instant) {
       this._applyTargetConfig(TIME_CONFIGS[presetId], 1);
+      this.sunLight.position.add(this.sunLight.target.position);
     }
   }
 
@@ -318,7 +319,21 @@ export class SkyAndWeatherSystem {
 
   update(elapsed, delta, focusCenter, camPos = null) {
     const cfg = TIME_CONFIGS[this.currentTime];
+    // Preserve the original sun direction. Center the shadow frustum on the visited habitat.
+    const sun=this.sunLight;
+    sun.position.sub(sun.target.position);
     this._applyTargetConfig(cfg, Math.min(1, delta * 2.4));
+    const outer=focusCenter && Math.hypot(focusCenter.x,focusCenter.z)>32;
+    const shadow=sun.shadow.camera;
+    const radius=outer?24:66;
+    if(shadow.right!==radius) {
+      shadow.left=shadow.bottom=-radius;
+      shadow.right=shadow.top=radius;
+      shadow.updateProjectionMatrix();
+    }
+    if(outer) sun.target.position.set(Math.round(focusCenter.x),0,Math.round(focusCenter.z));
+    else sun.target.position.set(0,0,0);
+    sun.position.add(sun.target.position);
 
     // 吉卜力暖金阳光微尘柔和呼吸闪烁（白天清透梦幻，夜晚自动轻柔退隐让位萤火虫）
     if (this.worldRef?.animatedProps?.sunMotesMat) {

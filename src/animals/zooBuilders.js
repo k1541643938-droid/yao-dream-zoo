@@ -1,878 +1,683 @@
-import * as THREE from 'three';
-import { toyMat, addPart, addCuteBeadEyes } from './modelHelpers.js';
+import * as T from 'three';
+import { group, oval, rod, curve, bake } from '../scene/clay.js';
 
-/**
- * 5 大主题生态园区 × 30 种精致圆润 Low-Poly 动物手办程序化建模工厂
- * 每只都自带独立可动部件（headPivot / tailPivot / wings / trunk / legs），确保全园活灵活现！
- */
+const milk = '#fff5dc',
+  white = '#fffcf3',
+  ink = '#352c37',
+  pink = '#ef9998',
+  amber = '#ffa72e';
+const sides = [-1, 1];
+const skins = new Map();
+// Planar coordinates on both flanks avoid the poles and pinching of spherical UVs.
+function coat(mesh, pattern) {
+  if (!skins.has(pattern)) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const pen = c.getContext('2d');
+    pen.fillStyle = pattern === 'zebra' ? white : '#ffbe58';
+    pen.fillRect(0, 0, 512, 512);
+    pen.fillStyle = pattern === 'zebra' ? ink : '#b96431';
+    if (pattern === 'zebra') {
+      for (let j = -1; j < 10; j++) {
+        const x = j * 63;
+        pen.beginPath();
+        pen.moveTo(x - 20, 0);
+        pen.bezierCurveTo(x + 67, 160, x - 56, 300, x + 6, 515);
+        pen.lineTo(x + 17, 515);
+        pen.bezierCurveTo(x - 23, 310, x + 97, 158, x + 19, 0);
+        pen.fill();
+      }
+    } else {
+      const rows = pattern === 'neck' ? 11 : 5;
+      for (let i = 0; i <= rows; i++)
+        for (let j = 0; j <= 5; j++) {
+          pen.beginPath();
+          pen.ellipse(
+            (j + 0.5 * (i % 2)) * 112,
+            (512 * i) / rows,
+            42,
+            198 / rows,
+            0.15 * Math.sin(i + j),
+            0,
+            Math.PI * 2
+          );
+          pen.fill();
+        }
+    }
+    const map = new T.CanvasTexture(c);
+    map.colorSpace = T.SRGBColorSpace;
+    skins.set(pattern, new T.MeshStandardMaterial({ map, roughness: 0.85 }));
+  }
+  mesh.material = skins.get(pattern);
+  const geo = (mesh.geometry = mesh.geometry.clone());
+  const { position: p, uv } = geo.attributes;
+  for (let i = 0; i < p.count; i++)
+    uv.setXY(i, 0.5 + 0.49 * p.getZ(i), 0.5 + 0.49 * p.getY(i) + 0.022 * Math.cos(p.getX(i) * 5));
+}
+function eyes(r, g, x, y, z, s) {
+  const pair = group(g, 0, y, z);
+  r.eyes = pair;
+  for (const d of sides) {
+    oval(pair, '#261d26', d * x, 0, 0, s, s * 1.15, s * 0.83);
+    oval(pair, '#ffffff', d * x - s * 0.21, s * 0.34, s * 0.72, s * 0.31);
+    oval(pair, '#ba9179', d * x + s * 0.24, -s * 0.4, s * 0.69, s * 0.135);
+  }
+}
+function ears(g, c, x, y, z, s, tall = 1, inner = pink) {
+  for (const d of sides) {
+    const ear = oval(g, c, d * x, y, z, s, s * tall, s * 0.57);
+    ear.rotation.z = -d * 0.38;
+    oval(g, inner, d * x, y, z + s * 0.44, s * 0.57, s * tall * 0.62, s * 0.19).rotation.z =
+      ear.rotation.z;
+  }
+}
+function muzzle(g, y, z, s, c = milk) {
+  for (const d of sides) oval(g, c, d * s * 0.52, y, z, s * 0.8, s * 0.68, s * 0.81);
+  oval(g, ink, 0, y + s * 0.39, z + s * 0.75, s * 0.49, s * 0.33, s * 0.36);
+}
+function tail(r, y, z, c, tip, len) {
+  const g = r.tailPivot;
+  g.position.set(0, y, z);
+  curve(
+    g,
+    c,
+    [
+      [0, 0, 0],
+      [0, -len * 0.2, -len * 0.46],
+      [0, -len * 0.75, -len * 0.72],
+    ],
+    len * 0.075
+  );
+  oval(g, tip, 0, -len * 0.78, -len * 0.73, len * 0.136, len * 0.232, len * 0.155);
+}
+// Limb origin is the shoulder. The bottom of the rounded pad is exactly y=0.
+function legs(r, c, pad, width, depth, height, size, biped = false) {
+  for (const d of sides)
+    for (const k of biped ? [0] : sides) {
+      const leg = group(r.bodyPivot, d * width, height, k * depth);
+      const foot = Math.min(size * 0.82, height * 0.37);
+      const length = height - foot;
+      oval(leg, c, 0, -length * 0.426, 0, size, length * 0.551, size);
+      oval(leg, pad, 0, foot - height, size * 0.24, size * 1.08, foot, size * 1.38);
+      leg.userData.rest = leg.position.clone();
 
-export function buildWildAnimalModel(speciesId, variant = 'default') {
-  switch (speciesId) {
-    // 1. 阳光非洲草原
-    case 'giraffe':
-      return buildGiraffe();
-    case 'elephant':
-      return buildElephant();
-    case 'lion':
-      return buildLion(variant === 'male');
-    case 'zebra':
-      return buildZebra();
-    case 'hippo':
-      return buildHippo();
-    case 'ostrich':
-      return buildOstrich();
-    case 'meerkat':
-      return buildMeerkat();
-
-    // 2. 翠竹云雾熊猫谷
-    case 'panda':
-      return buildPanda(variant);
-    case 'red_panda':
-      return buildRedPanda();
-    case 'golden_monkey':
-      return buildGoldenMonkey();
-    case 'sika_deer':
-      return buildSikaDeer(variant === 'stag');
-    case 'crane':
-      return buildCrane();
-
-    // 3. 温泉湿地与水豚乐园
-    case 'capybara':
-      return buildCapybara(variant !== 'baby');
-    case 'flamingo':
-      return buildFlamingo();
-    case 'swan':
-      return buildSwan();
-    case 'sea_otter':
-      return buildSeaOtter();
-    case 'duckling':
-      return buildDuck(variant === 'mama');
-    case 'koi':
-      return buildKoi(variant);
-
-    // 4. 极地冰川企鹅湾
-    case 'penguin':
-      return buildPenguin(variant === 'chick');
-    case 'polar_bear':
-      return buildPolarBear();
-    case 'seal':
-      return buildSeal();
-    case 'arctic_fox':
-      return buildFox('#fbfdff', '#eef6fa');
-
-    // 5. 童话森林与鸟语林
-    case 'alpaca':
-      return buildAlpaca(variant === 'brown');
-    case 'lop_rabbit':
-      return buildLopRabbit(variant);
-    case 'red_fox':
-      return buildFox('#df713b', '#faf6ef');
-    case 'hedgehog':
-      return buildHedgehog();
-    case 'squirrel':
-      return buildSquirrel();
-    case 'owl':
-      return buildOwl();
-    case 'peacock':
-      return buildPeacock();
-    case 'pigeon':
-      return buildPigeon();
-    default:
-      return buildAlpaca(false);
+      r.legs.push(leg);
+    }
+}
+function wings(r, c, x, y, z, w, h, l) {
+  for (const d of sides) {
+    const wing = group(r.bodyPivot, d * x, y, z);
+    oval(wing, c, d * w * 0.46, -h * 0.58, 0, w, h, l);
+    for (let i = 0; i < 3; i++)
+      oval(
+        wing,
+        c,
+        d * w * 0.58,
+        -h * (0.65 + i * 0.18),
+        -l * (0.38 + i * 0.22),
+        w * 0.74,
+        h * 0.58,
+        l * 0.47
+      );
+    r.wings.push(wing);
   }
 }
 
-function makeRig() {
-  const root = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  const headPivot = new THREE.Group();
-  const tailPivot = new THREE.Group();
-  root.add(bodyPivot);
-  return { root, bodyPivot, headPivot, tailPivot, legs: [], wings: [] };
-}
-
-// ===========================================================================
-// 1. 阳光非洲草原
-// ===========================================================================
-function buildGiraffe() {
-  const rig = makeRig();
-  const coat = toyMat('#f2c76e');
-  const spot = toyMat('#a66332');
-  const cream = toyMat('#fff2cf');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.65, 12, 10), coat, [0, 1.55, 0], [0, 0, 0], [0.85, 0.9, 1.35]);
-  // 身上温暖斑点
-  [
-    [0.45, 1.65, 0.2], [-0.45, 1.6, -0.15], [0.35, 1.5, -0.45], [-0.35, 1.7, 0.35],
-  ].forEach((p) => addPart(rig.bodyPivot, new THREE.SphereGeometry(0.18, 8, 6), spot, p));
-
-  // 四条大长腿
-  [[-0.3, 0.78, 0.5], [0.3, 0.78, 0.5], [-0.3, 0.78, -0.5], [0.3, 0.78, -0.5]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y * 1.6, z);
-    addPart(lg, new THREE.CylinderGeometry(0.11, 0.08, 1.3, 7), coat, [0, -0.62, 0]);
-    addPart(lg, new THREE.CylinderGeometry(0.085, 0.09, 0.14, 7), spot, [0, -1.24, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  // 修长颈部（以脖子根为枢纽，可低头吃金合欢树叶！）
-  rig.headPivot.position.set(0, 1.95, 0.55);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.CylinderGeometry(0.18, 0.28, 2.35, 9), coat, [0, 1.1, 0.25], [0.22, 0, 0]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.14, 7, 6), spot, [0.15, 0.9, 0.25]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.12, 7, 6), spot, [-0.14, 1.5, 0.36]);
-  // 头与小犄角
-  const head = new THREE.Group();
-  head.position.set(0, 2.28, 0.55);
-  addPart(head, new THREE.SphereGeometry(0.28, 10, 8), coat, [0, 0, 0], [0, 0, 0], [0.9, 0.85, 1.35]);
-  addPart(head, new THREE.SphereGeometry(0.16, 8, 6), cream, [0, -0.05, 0.28]);
-  [-0.1, 0.1].forEach((x) => {
-    addPart(head, new THREE.CylinderGeometry(0.03, 0.03, 0.22, 6), spot, [x, 0.26, -0.05]);
-    addPart(head, new THREE.SphereGeometry(0.055, 6, 6), spot, [x, 0.37, -0.05]);
-  });
-  addCuteBeadEyes(head, 0.16, 0.05, 0.18, 0.052);
-  rig.headPivot.add(head);
-
-  return rig;
-}
-
-function buildElephant() {
-  const rig = makeRig();
-  const grey = toyMat('#949da8');
-  const innerEar = toyMat('#d9b2b5');
-  const ivory = toyMat('#fff8e6');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(1.05, 14, 12), grey, [0, 1.28, 0], [0, 0, 0], [0.95, 0.92, 1.2]);
-  // 粗壮柱形四腿
-  [[-0.5, 0.72, 0.58], [0.5, 0.72, 0.58], [-0.5, 0.72, -0.58], [0.5, 0.72, -0.58]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y, z);
-    addPart(lg, new THREE.CylinderGeometry(0.26, 0.28, 0.78, 9), grey, [0, -0.35, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  rig.headPivot.position.set(0, 1.52, 1.05);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.68, 12, 10), grey);
-  addCuteBeadEyes(rig.headPivot, 0.34, 0.12, 0.54, 0.072);
-
-  // 扇子般大耳朵
-  [-0.7, 0.7].forEach((x) => {
-    addPart(rig.headPivot, new THREE.SphereGeometry(0.55, 10, 8), grey, [x, 0.05, -0.15], [0, x < 0 ? 0.35 : -0.35, 0], [0.22, 1.1, 0.92]);
-    addPart(rig.headPivot, new THREE.SphereGeometry(0.38, 8, 6), innerEar, [x * 0.96, 0.02, -0.05], [0, x < 0 ? 0.35 : -0.35, 0], [0.16, 0.85, 0.75]);
-  });
-
-  // 弯弯小象牙
-  [-0.24, 0.24].forEach((x) => {
-    addPart(rig.headPivot, new THREE.ConeGeometry(0.075, 0.5, 7), ivory, [x, -0.22, 0.58], [1.1, 0, x < 0 ? 0.2 : -0.2]);
-  });
-
-  // 可动长鼻子（用于甩鼻喷水！）
-  const trunkPivot = new THREE.Group();
-  trunkPivot.position.set(0, -0.08, 0.58);
-  const tCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0, -0.45, 0.35),
-    new THREE.Vector3(0, -0.82, 0.52),
-    new THREE.Vector3(0, -0.68, 0.75),
-  ]);
-  addPart(trunkPivot, new THREE.TubeGeometry(tCurve, 12, 0.15, 8, false), grey);
-  rig.headPivot.add(trunkPivot);
-  rig.trunkPivot = trunkPivot;
-  rig.trunkTipLocal = new THREE.Vector3(0, -0.68, 0.78);
-
-  return rig;
-}
-
-function buildLion(isMale) {
-  const rig = makeRig();
-  const gold = toyMat('#e6b25c');
-  const mane = toyMat('#a45c2c', { flat: true });
-  const cream = toyMat('#f8e4ba');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.54, 12, 10), gold, [0, 0.72, 0], [0, 0, 0], [0.88, 0.86, 1.38]);
-  [[-0.26, 0.45, 0.42], [0.26, 0.45, 0.42], [-0.26, 0.45, -0.42], [0.26, 0.45, -0.42]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y, z);
-    addPart(lg, new THREE.CylinderGeometry(0.13, 0.11, 0.48, 8), gold, [0, -0.22, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  rig.headPivot.position.set(0, 0.96, 0.66);
-  rig.bodyPivot.add(rig.headPivot);
-  if (isMale) {
-    // 太阳花蓬松大鬃毛
-    addPart(rig.headPivot, new THREE.DodecahedronGeometry(0.56, 1), mane, [0, 0.02, -0.05], [0, 0, 0], [1.08, 1.05, 0.75]);
+function ungulate(r, id, v) {
+  const { bodyPivot: b, headPivot: h } = r;
+  const tall = id === 'giraffe',
+    wool = id === 'alpaca',
+    zebra = id === 'zebra';
+  const c = tall ? '#ffbf5b' : wool ? (v === 'brown' ? '#cc946a' : white) : zebra ? white : '#ce8050';
+  const y = tall ? 1.65 : 0.86;
+  const body = oval(b, c, 0, y, 0, tall ? 0.57 : 0.446, tall ? 0.59 : 0.457, tall ? 0.92 : 0.665);
+  if (tall || zebra) coat(body, id);
+  legs(r, c, ink, tall ? 0.33 : 0.265, tall ? 0.54 : 0.395, y * 0.9, tall ? 0.126 : 0.112);
+  tail(r, y, tall ? -0.8 : -0.56, c, zebra ? ink : '#9c562a', tall ? 0.98 : 0.59);
+  h.position.set(0, y + 0.16, tall ? 0.53 : 0.48);
+  const length = tall ? 2.35 : wool ? 0.87 : 0.68;
+  const neck = oval(
+    h,
+    c,
+    0,
+    length * 0.45,
+    length * 0.13,
+    tall ? 0.244 : 0.206,
+    length * 0.69,
+    tall ? 0.263 : 0.22
+  );
+  neck.rotation.x = 0.25;
+  if (tall) coat(neck, 'neck');
+  if (zebra) {
+    for (let j = 0; j < 4; j++) {
+      const f = 0.22 + j * 0.163;
+      oval(h, ink, 0, length * f, length * f * 0.26, 0.213, 0.047, 0.223).rotation.x = 0.21;
+    }
   }
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.36, 12, 10), gold, [0, 0, 0.12]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.17, 8, 6), cream, [0, -0.08, 0.4], [0, 0, 0], [1.15, 0.8, 0.85]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.06, 6, 6), toyMat('#543424'), [0, -0.02, 0.52]);
-  [-0.24, 0.24].forEach((x) => addPart(rig.headPivot, new THREE.SphereGeometry(0.11, 8, 6), gold, [x, 0.28, 0.05]));
-  addCuteBeadEyes(rig.headPivot, 0.15, 0.07, 0.41, 0.052);
-
-  rig.tailPivot.position.set(0, 0.78, -0.72);
-  addPart(rig.tailPivot, new THREE.CylinderGeometry(0.04, 0.04, 0.65, 6), gold, [0, -0.1, -0.25], [1.1, 0, 0]);
-  addPart(rig.tailPivot, new THREE.SphereGeometry(0.1, 8, 6), mane, [0, -0.22, -0.56]);
-  rig.bodyPivot.add(rig.tailPivot);
-  return rig;
-}
-
-function buildZebra() {
-  const rig = makeRig();
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#f8f8f5';
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#232428';
-  for (let x = 0; x < 128; x += 18) ctx.fillRect(x, 0, 8, 128);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const stripeMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75 });
-  const darkMat = toyMat('#232428');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.48, 12, 10), stripeMat, [0, 0.88, 0], [0, 0, 0], [0.85, 0.88, 1.38]);
-  [[-0.22, 0.6, 0.4], [0.22, 0.6, 0.4], [-0.22, 0.6, -0.4], [0.22, 0.6, -0.4]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y, z);
-    addPart(lg, new THREE.CylinderGeometry(0.088, 0.072, 0.62, 7), stripeMat, [0, -0.3, 0]);
-    addPart(lg, new THREE.CylinderGeometry(0.075, 0.08, 0.09, 7), darkMat, [0, -0.58, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  rig.headPivot.position.set(0, 1.15, 0.56);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.CylinderGeometry(0.16, 0.24, 0.62, 8), stripeMat, [0, 0.22, 0.08], [0.35, 0, 0]);
-  addPart(rig.headPivot, new THREE.BoxGeometry(0.07, 0.55, 0.12), darkMat, [0, 0.28, -0.06], [0.35, 0, 0]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.24, 10, 8), stripeMat, [0, 0.52, 0.26], [0, 0, 0], [0.85, 0.85, 1.35]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.15, 8, 6), darkMat, [0, 0.48, 0.52]);
-  addCuteBeadEyes(rig.headPivot, 0.14, 0.56, 0.36, 0.045);
-  return rig;
-}
-
-function buildHippo() {
-  const rig = makeRig();
-  const purpleGrey = toyMat('#8c7f99');
-  const pink = toyMat('#dba2b0');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.88, 14, 12), purpleGrey, [0, 0.52, 0], [0, 0, 0], [1.05, 0.82, 1.35]);
-  rig.headPivot.position.set(0, 0.72, 0.95);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.5, 12, 10), purpleGrey, [0, 0.02, 0], [0, 0, 0], [1.05, 0.85, 1.18]);
-  addPart(rig.headPivot, new THREE.BoxGeometry(0.68, 0.36, 0.52), purpleGrey, [0, -0.1, 0.42]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.1, 8, 6), pink, [-0.28, 0.38, -0.15]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.1, 8, 6), pink, [0.28, 0.38, -0.15]);
-  addCuteBeadEyes(rig.headPivot, 0.26, 0.22, 0.28, 0.065);
-  return rig;
-}
-
-function buildOstrich() {
-  const rig = makeRig();
-  const dark = toyMat('#2d2e33');
-  const white = toyMat('#faf8f2');
-  const peach = toyMat('#e6b49e');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.5, 12, 10), dark, [0, 1.15, 0], [0, 0, 0], [0.85, 0.82, 1.25]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.28, 8, 6), white, [0, 1.22, -0.58]);
-  [-0.18, 0.18].forEach((x) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, 0.9, 0);
-    addPart(lg, new THREE.CylinderGeometry(0.055, 0.045, 0.92, 6), peach, [0, -0.45, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  rig.headPivot.position.set(0, 1.38, 0.42);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.CylinderGeometry(0.065, 0.085, 1.05, 7), peach, [0, 0.5, 0]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.15, 10, 8), peach, [0, 1.05, 0.06]);
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.065, 0.22, 6), toyMat('#e8a348'), [0, 1.02, 0.24], [Math.PI / 2, 0, 0]);
-  addCuteBeadEyes(rig.headPivot, 0.1, 1.08, 0.14, 0.042);
-  return rig;
-}
-
-function buildMeerkat() {
-  const rig = makeRig();
-  const sand = toyMat('#d6b482');
-  const dark = toyMat('#473526');
-
-  // 标志性直立放哨姿势！
-  addPart(rig.bodyPivot, new THREE.CapsuleGeometry(0.14, 0.42, 6, 10), sand, [0, 0.38, 0]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.12, 8, 6), toyMat('#f2dec0'), [0, 0.34, 0.09], [0, 0, 0], [0.9, 1.3, 0.6]);
-  // 贴在肚皮上的小前爪
-  [-0.11, 0.11].forEach((x) => addPart(rig.bodyPivot, new THREE.CapsuleGeometry(0.035, 0.14, 4, 6), sand, [x, 0.42, 0.14], [0.6, 0, 0]));
-  // 撑地小尾巴
-  addPart(rig.bodyPivot, new THREE.CylinderGeometry(0.03, 0.02, 0.42, 6), dark, [0, 0.14, -0.18], [-0.8, 0, 0]);
-
-  rig.headPivot.position.set(0, 0.72, 0.02);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.145, 10, 8), sand, [0, 0, 0], [0, 0, 0], [1.05, 0.92, 1.1]);
-  // 黑眼圈墨镜效果
-  [-0.065, 0.065].forEach((x) => addPart(rig.headPivot, new THREE.SphereGeometry(0.045, 6, 6), dark, [x, 0.02, 0.12]));
-  addCuteBeadEyes(rig.headPivot, 0.065, 0.025, 0.15, 0.026);
-  return rig;
-}
-
-// ===========================================================================
-// 2. 翠竹云雾熊猫谷
-// ===========================================================================
-function buildPanda(variant) {
-  const rig = makeRig();
-  const white = toyMat('#fbfbf8');
-  const black = toyMat('#1e2024');
-  const bambooMat = toyMat('#64b552');
-
-  // 圆滚滚坐姿糯米团子
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.58, 14, 12), white, [0, 0.52, 0], [0, 0, 0], [1.06, 0.98, 1.0]);
-  // 标志性黑色肩带
-  addPart(rig.bodyPivot, new THREE.TorusGeometry(0.45, 0.16, 8, 16), black, [0, 0.74, 0.02], [Math.PI / 2, 0, 0]);
-  // 黑胖手脚
-  [[-0.36, 0.22, 0.36], [0.36, 0.22, 0.36]].forEach(([x, y, z]) => {
-    addPart(rig.bodyPivot, new THREE.SphereGeometry(0.2, 10, 8), black, [x, y, z], [0, 0, 0], [0.9, 0.8, 1.25]);
-  });
-  [-0.4, 0.4].forEach((x) => {
-    const arm = new THREE.Group();
-    arm.position.set(x, 0.68, 0.24);
-    addPart(arm, new THREE.CapsuleGeometry(0.13, 0.28, 6, 8), black, [0, -0.05, 0.16], [1.1, 0, x < 0 ? -0.35 : 0.35]);
-    rig.bodyPivot.add(arm);
-    rig.legs.push(arm);
-  });
-
-  if (variant === 'eating') {
-    // 抱着鲜嫩大竹子干饭！
-    addPart(rig.bodyPivot, new THREE.CylinderGeometry(0.055, 0.06, 0.95, 7), bambooMat, [0.05, 0.65, 0.56], [0.15, 0, -0.45]);
+  const face = group(h, 0, length, length * 0.26);
+  const s = tall ? 0.36 : 0.3;
+  face.scale.setScalar(s);
+  oval(face, c, 0, 0, 0, 1, 0.92, 1.13);
+  ears(face, c, 0.91, 0.7, -0.03, 0.32, 1.51);
+  eyes(r, face, 0.55, 0.11, 0.89, 0.166);
+  oval(face, zebra ? '#574855' : milk, 0, -0.32, 1.02, 0.79, 0.55, 0.67);
+  for (const d of sides) {
+    oval(face, zebra ? ink : '#995635', d * 0.28, -0.24, 1.62, 0.093, 0.071, 0.091);
+    if (tall) {
+      rod(face, '#cf8531', [d * 0.48, 0.48, 0], [d * 0.56, 1.24, 0], 0.111);
+      oval(face, '#935430', d * 0.56, 1.24, 0, 0.193);
+    }
+    if (v === 'stag') {
+      const horn = '#855033';
+      curve(
+        face,
+        horn,
+        [
+          [d * 0.44, 0.62, 0],
+          [d * 0.66, 1.43, -0.16],
+          [d * 0.99, 1.94, -0.14],
+        ],
+        0.115
+      );
+      rod(face, horn, [d * 0.67, 1.45, -0.16], [d * 0.48, 1.87, 0.12], 0.089);
+    }
+    if (id === 'sika_deer')
+      for (let i = 0; i < 7; i++) {
+        const z = -0.36 + i * 0.113,
+          dy = 0.12 + 0.11 * (i % 2);
+        const x = 0.446 * Math.sqrt(1 - (z / 0.665) ** 2 - (dy / 0.457) ** 2);
+        oval(b, milk, d * x, y + dy, z, 0.026, 0.051, 0.052);
+      }
   }
-
-  rig.headPivot.position.set(0, 1.08, 0.1);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.42, 14, 12), white, [0, 0, 0], [0, 0, 0], [1.12, 0.96, 1.0]);
-  [-0.3, 0.3].forEach((x) => addPart(rig.headPivot, new THREE.SphereGeometry(0.14, 8, 8), black, [x, 0.32, -0.04]));
-  // 可爱黑眼圈
-  [-0.15, 0.15].forEach((x) => addPart(rig.headPivot, new THREE.SphereGeometry(0.105, 8, 8), black, [x, 0.04, 0.34], [0, 0, x < 0 ? 0.3 : -0.3], [1.1, 0.85, 0.5]));
-  addCuteBeadEyes(rig.headPivot, 0.15, 0.05, 0.38, 0.044);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.055, 6, 6), black, [0, -0.06, 0.42]);
-  return rig;
+  if (zebra || tall)
+    for (let i = 0; i < 9; i++) {
+      const f = (i + 1) / 10;
+      oval(h, zebra ? ink : '#985129', 0, f * length, f * length * 0.26 - 0.194, 0.093, 0.17, 0.119);
+    }
+  if (wool)
+    for (let i = -2; i <= 2; i++)
+      oval(face, c, i * 0.31, 0.76 + 0.07 * Math.cos(i), 0.48, 0.36, 0.35, 0.35);
 }
 
-function buildRedPanda() {
-  const rig = makeRig();
-  const rust = toyMat('#d46032');
-  const dark = toyMat('#2d201c');
-  const white = toyMat('#fff7ee');
+function predator(r, id, v) {
+  const { bodyPivot: b, headPivot: h, tailPivot: t } = r;
+  const lion = id === 'lion',
+    bear = id === 'polar_bear',
+    fox = !bear && !lion;
+  const c = lion ? '#efaf4d' : id === 'red_fox' ? '#eb7138' : white;
+  const size = bear ? 0.67 : lion ? 0.49 : 0.319,
+    y = size * 1.43;
+  oval(b, c, 0, y, 0, size, size * 0.95, size * 1.48);
+  legs(r, c, fox ? '#66515a' : c, 0.57 * size, 0.86 * size, y, 0.34 * size);
+  h.position.set(0, y + size * 0.51, size * 1.29);
+  h.scale.setScalar(size);
+  if (v === 'male')
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6;
+      oval(
+        h,
+        i % 2 ? '#bd572b' : '#c96530',
+        Math.sin(a) * 0.92,
+        Math.cos(a) * 0.94,
+        -0.19,
+        0.55,
+        0.55,
+        0.46
+      );
+    }
+  oval(h, c, 0, 0, 0, 1, 0.93, 0.92);
+  ears(h, c, 0.71, 0.78, -0.06, fox ? 0.31 : 0.285, fox ? 1.75 : 1.01, fox ? milk : '#d7856a');
+  eyes(r, h, 0.46, 0.067, 0.809, 0.14);
+  muzzle(h, -0.28, 0.876, 0.37, bear ? '#f5e5d4' : milk);
+  if (fox) {
+    t.position.set(0, y, -size * 1.18);
+    oval(t, c, 0, 0.11, -0.26, 0.179, 0.18, 0.39).rotation.x = 0.33;
+    oval(t, milk, 0, 0.208, -0.57, 0.14, 0.14, 0.21).rotation.x = 0.33;
+    for (const d of sides) oval(h, milk, d * 0.56, -0.36, 0.62, 0.434, 0.26, 0.27).rotation.z = d * 0.34;
+  } else if (lion) tail(r, y, -0.59, c, '#a34f28', 0.69);
+  else oval(b, c, 0, y, -0.97, 0.145);
+}
 
-  // 站立举爪卖萌造型！
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.32, 12, 10), rust, [0, 0.5, 0], [0, 0, 0], [0.95, 1.25, 0.92]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.24, 10, 8), dark, [0, 0.46, 0.14], [0, 0, 0], [0.95, 1.1, 0.65]);
-  // 站立小黑脚
-  [-0.14, 0.14].forEach((x) => addPart(rig.bodyPivot, new THREE.CapsuleGeometry(0.08, 0.16, 4, 8), dark, [x, 0.14, 0.04]));
-  // 高高举起卖萌的毛绒前爪！
-  [-0.3, 0.3].forEach((x) => {
-    const paw = new THREE.Group();
-    paw.position.set(x, 0.72, 0.08);
-    addPart(paw, new THREE.CapsuleGeometry(0.075, 0.24, 4, 8), dark, [x * 0.25, 0.14, 0.08], [-0.4, 0, x < 0 ? 0.45 : -0.45]);
-    rig.bodyPivot.add(paw);
-    rig.legs.push(paw);
-  });
+function elephant(r) {
+  const { bodyPivot: b, headPivot: h } = r,
+    c = '#92a4c3';
+  oval(b, c, 0, 1.29, 0, 1.03, 0.99, 1.35);
+  legs(r, c, '#aebdd4', 0.61, 0.78, 1.14, 0.287);
+  h.position.set(0, 1.55, 1.08);
+  oval(h, c, 0, 0, 0, 0.823, 0.744, 0.751);
+  ears(h, c, 0.89, 0.11, 0, 0.615, 1.16, '#db9da6');
+  eyes(r, h, 0.398, 0.063, 0.641, 0.104);
+  for (const d of sides) oval(h, milk, d * 0.338, -0.394, 0.718, 0.102, 0.109, 0.339).rotation.x = 0.39;
+  const trunk = (r.trunkPivot = group(h, 0, -0.086, 0.597));
+  r.trunkTipLocal = new T.Vector3(0, -0.64, 0.84);
+  curve(trunk, c, [[0, 0, 0], [0, -0.54, 0.21], [0, -0.86, 0.5], r.trunkTipLocal.toArray()], 0.183);
+  oval(trunk, '#526381', 0, -0.539, 0.948, 0.105, 0.068, 0.091);
+  tail(r, 1.43, -1.21, c, ink, 0.94);
+}
 
-  rig.headPivot.position.set(0, 0.96, 0.06);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.26, 12, 10), rust, [0, 0, 0], [0, 0, 0], [1.14, 0.94, 0.96]);
-  // 白色小脸蛋 & 白色耳缘
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.14, 8, 6), white, [0, -0.06, 0.2], [0, 0, 0], [1.25, 0.85, 0.7]);
-  [-0.2, 0.2].forEach((x) => {
-    addPart(rig.headPivot, new THREE.ConeGeometry(0.09, 0.18, 6), white, [x, 0.23, 0], [0, 0, x < 0 ? 0.35 : -0.35]);
-    addPart(rig.headPivot, new THREE.SphereGeometry(0.042, 6, 6), white, [x * 0.55, 0.12, 0.23]);
-  });
-  addCuteBeadEyes(rig.headPivot, 0.11, 0.04, 0.23, 0.038);
-
-  // 蓬松环纹大尾巴
-  rig.tailPivot.position.set(0, 0.24, -0.26);
-  for (let i = 0; i < 5; i++) {
-    addPart(rig.tailPivot, new THREE.SphereGeometry(0.125 - i * 0.008, 8, 6), i % 2 === 0 ? rust : toyMat('#7d351d'), [0, 0.05 + i * 0.05, -0.14 - i * 0.15]);
+function bathers(r, id, v) {
+  const { bodyPivot: b, headPivot: h } = r;
+  if (id === 'hippo') {
+    const c = '#a792b6';
+    oval(b, c, 0, 0.61, 0, 0.99, 0.78, 1.24);
+    h.position.set(0, 0.921, 0.89);
+    oval(h, c, 0, 0, 0, 0.746, 0.64, 0.687);
+    ears(h, c, 0.517, 0.52, -0.081, 0.152);
+    for (const d of sides) {
+      oval(h, c, d * 0.375, 0.318, 0.403, 0.222);
+      oval(h, '#c79db5', d * 0.256, -0.091, 0.66, 0.53, 0.373, 0.549);
+      oval(h, '#a97d99', d * 0.294, 0.19, 0.937, 0.122, 0.085, 0.101);
+      oval(h, '#654658', d * 0.294, 0.222, 1.004, 0.073, 0.047, 0.054);
+      oval(h, milk, d * 0.368, -0.33, 0.994, 0.102, 0.158, 0.09);
+    }
+    eyes(r, h, 0.383, 0.373, 0.59, 0.087);
+    oval(h, '#8e657f', 0, -0.36, 0.62, 0.569, 0.19, 0.454);
+  } else if (id === 'capybara') {
+    const c = '#c48b56';
+    oval(b, c, 0, 0.38, 0, 0.51, 0.431, 0.73);
+    h.position.set(0, 0.678, 0.535);
+    oval(h, c, 0, 0, 0, 0.34, 0.31, 0.392);
+    ears(h, c, 0.238, 0.23, -0.09, 0.081, 1, '#764830');
+    oval(h, '#98603e', 0, -0.07, 0.31, 0.266, 0.185, 0.239);
+    eyes(r, h, 0.207, 0.039, 0.304, 0.041);
+    for (const d of sides) oval(h, '#583637', d * 0.07, -0.02, 0.534, 0.031, 0.023, 0.029);
+    if (v !== 'baby') {
+      oval(h, '#ff9126', 0, 0.441, 0, 0.175, 0.15, 0.161);
+      oval(h, '#68a34c', 0.06, 0.603, 0, 0.093, 0.034, 0.049).rotation.z = 0.49;
+    }
+  } else {
+    oval(b, '#80513c', 0, 0.19, 0, 0.286, 0.267, 0.59);
+    oval(b, '#f8d6a4', 0, 0.353, 0, 0.233, 0.151, 0.356);
+    h.position.set(0, 0.37, 0.476);
+    oval(h, '#eac397', 0, 0, 0, 0.263, 0.233, 0.242);
+    ears(h, '#9e694a', 0.22, 0.08, 0, 0.064);
+    eyes(r, h, 0.111, 0.094, 0.196, 0.04);
+    muzzle(h, -0.006, 0.226, 0.092);
+    h.rotation.order = 'YXZ';
+    oval(b, '#fd9a88', 0, 0.51, 0.039, 0.138, 0.076, 0.111);
+    for (const d of sides) {
+      const paw = group(b, d * 0.221, 0.316, 0.14);
+      oval(paw, '#80513c', -d * 0.063, 0.139, -0.03, 0.093, 0.149, 0.078).rotation.z = d * 0.52;
+      r.arms.push(paw);
+    }
   }
-  rig.bodyPivot.add(rig.tailPivot);
-  return rig;
 }
 
-function buildGoldenMonkey() {
-  const rig = makeRig();
-  const gold = toyMat('#f2ad43');
-  const cream = toyMat('#ffe4a3');
-  const blueFace = toyMat('#a4c8e1');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.32, 12, 10), gold, [0, 0.54, 0], [0, 0, 0], [0.9, 1.18, 0.95]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.22, 10, 8), cream, [0, 0.52, 0.15]);
-  [-0.18, 0.18].forEach((x) => {
-    addPart(rig.bodyPivot, new THREE.CapsuleGeometry(0.065, 0.26, 4, 6), gold, [x, 0.2, 0.08]);
-  });
-
-  rig.headPivot.position.set(0, 0.95, 0.05);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.DodecahedronGeometry(0.28, 1), gold);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.18, 10, 8), blueFace, [0, -0.02, 0.15], [0, 0, 0], [1.05, 0.95, 0.72]);
-  addCuteBeadEyes(rig.headPivot, 0.08, 0.04, 0.26, 0.036);
-
-  rig.tailPivot.position.set(0, 0.34, -0.28);
-  const tc = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.25, -0.35), new THREE.Vector3(0.15, 0.65, -0.45)]);
-  addPart(rig.tailPivot, new THREE.TubeGeometry(tc, 10, 0.045, 6, false), gold);
-  rig.bodyPivot.add(rig.tailPivot);
-  return rig;
+function cub(r, id, v) {
+  const { bodyPivot: b, headPivot: h, tailPivot: t } = r;
+  const panda = id === 'panda',
+    red = id === 'red_panda',
+    monkey = id === 'golden_monkey';
+  const c = panda ? white : red ? '#c85530' : monkey ? '#ffb537' : '#d1965b';
+  const dark = panda || red ? ink : '#a46539';
+  const s = panda ? 0.572 : red ? 0.354 : monkey ? 0.317 : 0.215;
+  const y = s * (panda ? 1.04 : 1.68);
+  oval(b, c, 0, y, 0, s, y * 0.96, s * 0.93);
+  if (panda) oval(b, ink, 0, 0.856, -0.06, 0.548, 0.304, 0.5);
+  else oval(b, red ? ink : milk, 0, y, s * 0.58, s * 0.74, s * 1.04, s * 0.43);
+  legs(r, dark, dark, s * 0.62, 0, s * 0.78, s * 0.382, true);
+  for (const d of sides) {
+    const arm = group(b, d * s * 0.83, y + s * 0.48, s * 0.32);
+    oval(arm, dark, 0, -s * 0.421, s * 0.26, s * 0.35, s * 0.76, s * 0.36).rotation.x = -0.48;
+    r.arms.push(arm);
+    if (v === 'eating' && d === 1) {
+      rod(arm, '#77aa37', [0.12, -0.51, 0.42], [-0.125, 0.03, 0.56], 0.042);
+      for (let i = 0; i < 4; i++)
+        oval(
+          arm,
+          i % 2 ? '#6eb940' : '#9abb32',
+          -0.096 + i * 0.056,
+          0.046 - i * 0.08,
+          0.55,
+          0.184,
+          0.054,
+          0.055
+        ).rotation.z = i % 2 ? -0.58 : 0.61;
+    }
+  }
+  h.position.set(0, y + s * 0.99, s * 0.135);
+  h.scale.setScalar(s);
+  oval(h, c, 0, 0, 0, 1, 0.88, 0.901);
+  ears(h, dark, 0.739, monkey ? 0.208 : 0.684, -0.064, 0.286, red ? 1.33 : 1, panda ? '#51414b' : milk);
+  if (monkey) oval(h, '#97cde3', 0, -0.04, 0.57, 0.775, 0.648, 0.423);
+  for (const d of sides) {
+    if (panda || id === 'meerkat')
+      oval(h, ink, d * 0.413, 0.051, 0.731, 0.246, 0.336, 0.151).rotation.z = d * 0.51;
+    if (red) {
+      oval(h, milk, d * 0.49, 0.36, 0.638, 0.203, 0.116, 0.13);
+      oval(h, milk, d * 0.53, -0.246, 0.622, 0.37, 0.222, 0.194).rotation.z = d * 0.56;
+    }
+  }
+  eyes(r, h, 0.398, 0.059, monkey ? 0.922 : panda || id === 'meerkat' ? 0.902 : 0.804, 0.119);
+  muzzle(h, -0.246, 0.862, 0.248, monkey ? '#d0e2e4' : milk);
+  t.position.set(0, y * 0.65, -s * 0.72);
+  if (red)
+    for (let i = 0; i < 8; i++) oval(t, i % 2 ? '#faac5a' : c, 0.051 * i, -0.021 * i, -0.106 * i, 0.147);
+  else if (monkey)
+    curve(
+      t,
+      c,
+      [
+        [0, 0, 0],
+        [0.08, 0.042, -0.44],
+        [0.31, 0.34, -0.62],
+        [0.45, 0.59, -0.399],
+      ],
+      0.064
+    );
+  else if (!panda)
+    curve(
+      t,
+      dark,
+      [
+        [0, 0, 0],
+        [0, -0.138, -0.2],
+        [0.157, -0.194, -0.436],
+      ],
+      0.036
+    );
+  else oval(t, white, 0, -0.167, -0.13, 0.165);
 }
 
-function buildSikaDeer(isStag) {
-  const rig = makeRig();
-  const fawn = toyMat('#cc884b');
-  const white = toyMat('#fffaf0');
-  const antlerMat = toyMat('#8c6b4a');
+function little(r, id, v) {
+  const { bodyPivot: b, headPivot: h, tailPivot: t } = r;
+  const rabbit = id === 'lop_rabbit',
+    hedge = id === 'hedgehog';
+  const c = rabbit
+    ? v === 'caramel'
+      ? '#ebae77'
+      : v === 'white'
+        ? white
+        : milk
+    : hedge
+      ? '#99644a'
+      : '#c56336';
+  const y = rabbit ? 0.322 : hedge ? 0.223 : 0.293;
+  oval(b, c, 0, y, 0, 0.247, y * 0.85, 0.309);
+  legs(r, rabbit ? c : '#c68959', rabbit ? c : '#ad6e48', 0.148, 0.148, y * 0.72, 0.074);
+  h.position.set(0, rabbit ? 0.53 : hedge ? 0.233 : 0.481, 0.232);
+  oval(h, hedge ? milk : c, 0, 0, 0, 0.23, 0.206, 0.214);
+  muzzle(h, -0.058, 0.192, 0.077);
+  eyes(r, h, 0.104, 0.017, 0.184, 0.037);
+  for (const d of sides) {
+    if (rabbit) {
+      const ear = group(h, d * 0.178, 0.139, 0);
+      oval(ear, c, d * 0.094, -0.113, 0, 0.088, 0.224, 0.084);
+      oval(ear, pink, d * 0.094, -0.123, 0.052, 0.049, 0.165, 0.041);
+      r.wings.push(ear);
+    }
+    if (!rabbit)
+      oval(h, c, d * 0.17, 0.151, -0.014, 0.059, hedge ? 0.058 : 0.112, 0.056).rotation.z = -d * 0.362;
+  }
+  t.position.set(0, y, -0.249);
+  if (rabbit) oval(t, white, 0, 0, -0.059, 0.107);
+  else if (hedge) {
+    for (let i = 0; i < 36; i++) {
+      const a = 2.4 * i,
+        k = (i + 0.5) / 36,
+        radius = Math.sqrt(1 - k * k);
+      const q = oval(
+        b,
+        i % 3 ? c : '#d6a071',
+        0.215 * radius * Math.cos(a),
+        y + 0.158 * k,
+        -0.059 + 0.236 * radius * Math.sin(a),
+        0.057,
+        0.116,
+        0.056
+      );
+      q.rotation.z = -radius * Math.cos(a);
+      q.rotation.x = radius * Math.sin(a);
+    }
+  } else {
+    curve(
+      t,
+      c,
+      [
+        [0, 0, 0],
+        [0, 0.301, -0.262],
+        [0, 0.553, -0.197],
+        [0, 0.565, 0.037],
+      ],
+      0.149
+    );
+    oval(t, milk, 0, 0.551, 0.074, 0.129);
+    oval(b, milk, 0, y, 0.158, 0.145, 0.22, 0.144);
+  }
+}
 
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.45, 12, 10), fawn, [0, 0.85, 0], [0, 0, 0], [0.85, 0.85, 1.38]);
-  // 背部雪白梅花斑点
-  [[-0.28, 1.05, 0.15], [0.28, 1.02, -0.1], [0.22, 1.08, 0.22], [-0.24, 1.0, -0.28], [0, 1.18, -0.05]].forEach((p) => {
-    addPart(rig.bodyPivot, new THREE.SphereGeometry(0.075, 6, 6), white, p);
-  });
-  [[-0.2, 0.58, 0.38], [0.2, 0.58, 0.38], [-0.2, 0.58, -0.38], [0.2, 0.58, -0.38]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y, z);
-    addPart(lg, new THREE.CylinderGeometry(0.068, 0.052, 0.6, 7), fawn, [0, -0.28, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
+function bird(r, id, v) {
+  const { bodyPivot: b, headPivot: h, tailPivot: t } = r;
+  const flamingo = id === 'flamingo',
+    crane = id === 'crane',
+    ostrich = id === 'ostrich',
+    swan = id === 'swan',
+    peacock = id === 'peacock';
+  const c = flamingo ? '#ff839c' : ostrich ? ink : peacock ? '#1973ae' : white;
+  const y = ostrich ? 1.15 : swan ? 0.27 : peacock ? 0.58 : 1;
+  const s = ostrich ? 0.49 : swan ? 0.407 : 0.321;
+  oval(b, c, 0, y, 0, s * 0.93, s * 0.831, s * 1.44);
+  wings(
+    r,
+    flamingo ? '#ff6285' : crane ? ink : peacock ? '#12a093' : white,
+    s * 0.736,
+    y + s * 0.27,
+    -s * 0.19,
+    s * 0.269,
+    s * 0.589,
+    s * 1.16
+  );
+  if (flamingo) {
+    rod(b, '#d86572', [0, 0.021, 0], [0, 1, 0], 0.032);
+    oval(b, '#d86572', 0, 0.033, 0.049, 0.08, 0.033, 0.133);
+    curve(
+      b,
+      '#d86572',
+      [
+        [0.12, 0.926, 0],
+        [0.181, 0.48, 0.132],
+        [0.143, 0.713, -0.25],
+      ],
+      0.028
+    );
+  } else if (!swan) {
+    legs(r, ostrich ? '#dea47e' : '#be8250', '#b67141', s * 0.356, 0, y, ostrich ? 0.067 : 0.043, true);
+    for (const leg of r.legs) oval(leg, '#c77f4c', 0, -y + 0.041, 0.066, 0.071, 0.041, 0.163);
+  }
+  h.position.set(0, y + s * 0.39, s * 1.013);
+  const len = ostrich ? 1.109 : peacock ? 0.54 : swan ? 0.719 : 0.787;
+  const nc = ostrich ? '#eeb69a' : c;
+  const a = flamingo || swan ? 0.23 : 0.09;
+  curve(
+    h,
+    nc,
+    [
+      [0, 0, 0],
+      [0, len * 0.31, a],
+      [0, len * 0.704, -a * 0.12],
+      [0, len, 0.167],
+    ],
+    ostrich ? 0.09 : 0.073
+  );
+  const face = group(h, 0, len, 0.167);
+  face.scale.setScalar(ostrich ? 0.195 : 0.159);
+  oval(face, nc, 0, 0, 0, 1, 0.949, 1.045);
+  eyes(r, face, 0.578, 0.137, 0.749, 0.199);
+  if (crane) oval(face, '#ea3438', 0, 0.81, 0, 0.563, 0.227, 0.651);
+  if (peacock)
+    for (let i = -1; i <= 1; i++) {
+      rod(face, ink, [0, 0.72, 0], [i * 0.691, 1.51, 0], 0.049);
+      oval(face, '#19af83', i * 0.691, 1.51, 0, 0.223);
+    }
+  oval(face, flamingo ? '#ffd4bb' : amber, 0, -0.14, 1.071, 0.457, 0.291, crane ? 1.381 : 0.696);
+  if (flamingo) oval(face, ink, 0, -0.372, 1.553, 0.367, 0.307, 0.454).rotation.x = 0.64;
+  t.position.set(0, y, -s * 1.22);
+  if (peacock) {
+    for (let i = -8; i <= 8; i++) {
+      const a = i * 0.155,
+        len = 1.81 - 0.28 * a * a;
+      const f = group(t, 0, 0.072, -Math.abs(i) * 0.017);
+      f.rotation.z = a;
+      oval(f, i % 2 ? '#139579' : '#33b68d', 0, len * 0.515, 0, 0.183, len * 0.58, 0.049);
+      oval(f, '#ffcd5e', 0, len * 0.88, 0.046, 0.133, 0.177, 0.031);
+      oval(f, '#178fb5', 0, len * 0.88, 0.067, 0.097, 0.13, 0.029);
+      oval(f, '#2b417f', 0, len * 0.86, 0.094, 0.053, 0.069, 0.024);
+      bake(f);
+    }
+  } else oval(t, ostrich ? white : c, 0, 0.069, 0, s * 0.59, s * 0.436, s * 0.721);
+}
 
-  rig.headPivot.position.set(0, 1.15, 0.52);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.CylinderGeometry(0.13, 0.18, 0.52, 8), fawn, [0, 0.2, 0.06], [0.25, 0, 0]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.22, 10, 8), fawn, [0, 0.46, 0.2], [0, 0, 0], [0.88, 0.88, 1.28]);
-  [-0.18, 0.18].forEach((x) => addPart(rig.headPivot, new THREE.ConeGeometry(0.07, 0.22, 6), fawn, [x, 0.58, 0.1], [0, 0, x < 0 ? 0.55 : -0.55]));
-  if (isStag) {
-    [-0.1, 0.1].forEach((x) => {
-      addPart(rig.headPivot, new THREE.CylinderGeometry(0.025, 0.03, 0.42, 6), antlerMat, [x * 1.4, 0.78, 0.15], [0, 0, x < 0 ? 0.3 : -0.3]);
-      addPart(rig.headPivot, new THREE.CylinderGeometry(0.02, 0.022, 0.22, 5), antlerMat, [x * 2.1, 0.86, 0.22], [0.4, 0, x < 0 ? 0.7 : -0.7]);
+function smallBird(r, id, v) {
+  const { bodyPivot: b, headPivot: h, tailPivot: t } = r;
+  const owl = id === 'owl',
+    penguin = id === 'penguin',
+    duck = id === 'duckling',
+    flying = id === 'pigeon';
+  const color = owl
+    ? '#936043'
+    : penguin
+      ? v === 'chick'
+        ? '#8295b0'
+        : '#253452'
+      : duck
+        ? '#ffd356'
+        : white;
+  const y = owl ? 0.338 : penguin ? 0.486 : duck ? 0.199 : 0;
+  const size = owl ? 0.323 : penguin ? 0.305 : duck ? 0.287 : 0.207;
+  oval(b, color, 0, y, 0, size, penguin ? 0.445 : size * 0.91, size * (owl || penguin ? 0.891 : 1.33));
+  if (owl || penguin) {
+    oval(b, milk, 0, y, 0.119, size * 0.88, penguin ? 0.383 : 0.263, size * 0.653);
+    legs(r, amber, amber, 0.129, 0, 0.21, 0.087, true);
+    for (const leg of r.legs) oval(leg, amber, 0, -0.151, 0.065, 0.106, 0.059, 0.151);
+  }
+  wings(
+    r,
+    flying ? '#b8c4db' : duck ? '#ffb73c' : color,
+    size * 0.84,
+    y + 0.114,
+    0,
+    flying ? 0.283 : 0.079,
+    flying ? 0.049 : penguin ? 0.201 : 0.119,
+    flying ? 0.133 : 0.224
+  );
+  h.position.set(0, penguin ? 0.854 : owl ? 0.652 : duck ? 0.482 : 0.168, flying || duck ? 0.234 : 0.025);
+  const s = owl ? 0.328 : penguin ? 0.253 : duck ? 0.226 : 0.156;
+  h.scale.setScalar(s);
+  oval(h, color, 0, 0, 0, 1, 0.923, 0.951);
+  if (owl || penguin)
+    for (const d of sides) {
+      oval(h, milk, d * 0.387, 0.024, 0.651, 0.466, 0.549, 0.28);
+      if (owl) oval(h, color, d * 0.71, 0.63, 0, 0.223, 0.418, 0.224).rotation.z = -d * 0.532;
+    }
+  eyes(r, h, 0.452, 0.053, owl || penguin ? 0.921 : 0.826, owl ? 0.282 : 0.174);
+  oval(h, amber, 0, -0.173, 1.001, duck ? 0.523 : 0.291, 0.178, 0.372);
+  if (flying || duck) {
+    t.position.set(0, y, -size * 1.18);
+    oval(t, color, 0, 0.088, -0.04, 0.129, 0.075, 0.189).rotation.x = 0.369;
+  }
+}
+
+function marine(r, id, v) {
+  const { bodyPivot: b, headPivot: h, tailPivot: t } = r;
+  const seal = id === 'seal',
+    c = seal ? '#acbecd' : v === 'gold' ? '#ffa62e' : white;
+  const accent = seal ? '#879fb5' : '#f44930',
+    y = seal ? 0.372 : 0.172;
+  oval(b, c, 0, y, 0, seal ? 0.472 : 0.172, y, seal ? 0.726 : 0.413);
+  wings(
+    r,
+    accent,
+    seal ? 0.37 : 0.141,
+    y * 0.87,
+    0,
+    seal ? 0.185 : 0.09,
+    seal ? 0.079 : 0.033,
+    seal ? 0.249 : 0.112
+  );
+  h.position.set(0, seal ? 0.592 : y, seal ? 0.52 : 0.239);
+  const s = seal ? 0.312 : 0.143;
+  oval(h, c, 0, 0, 0, s, s, s);
+  eyes(r, h, s * 0.473, s * 0.129, s * 0.849, s * 0.156);
+  if (seal) {
+    muzzle(h, -0.054, 0.294, 0.12);
+    for (const d of sides)
+      for (let i = -1; i <= 1; i++) {
+        rod(h, '#664e45', [d * 0.12, -0.058, 0.337], [d * 0.305, -0.05 + 0.038 * i, 0.338], 0.006);
+      }
+  } else for (let i = 0; i < 3; i++) oval(b, accent, 0, 0.274, -0.181 + i * 0.164, 0.125, 0.084, 0.078);
+  t.position.set(0, y * 0.756, seal ? -0.548 : -0.331);
+  for (const d of sides) {
+    const f = oval(t, accent, d * 0.081, 0, -0.129, 0.078, 0.056, 0.214);
+    f.rotation.y = -d * 0.535;
+    if (!seal) t.rotation.z = Math.PI / 2;
+  }
+}
+
+const species = {
+  giraffe: ungulate,
+  zebra: ungulate,
+  sika_deer: ungulate,
+  alpaca: ungulate,
+  lion: predator,
+  arctic_fox: predator,
+  red_fox: predator,
+  polar_bear: predator,
+  elephant,
+  hippo: bathers,
+  capybara: bathers,
+  sea_otter: bathers,
+  meerkat: cub,
+  panda: cub,
+  red_panda: cub,
+  golden_monkey: cub,
+  squirrel: little,
+  hedgehog: little,
+  lop_rabbit: little,
+  crane: bird,
+  flamingo: bird,
+  swan: bird,
+  ostrich: bird,
+  peacock: bird,
+  penguin: smallBird,
+  pigeon: smallBird,
+  owl: smallBird,
+  duckling: smallBird,
+  koi: marine,
+  seal: marine,
+};
+export function buildWildAnimalModel(id, variant) {
+  const root = new T.Group(),
+    bodyPivot = group(root);
+  const r = {
+    root,
+    bodyPivot,
+    headPivot: group(bodyPivot),
+    tailPivot: group(bodyPivot),
+    legs: [],
+    arms: [],
+    wings: [],
+  };
+  species[id](r, id, variant);
+  function finish(g) {
+    for (const child of g.children) if (child.isGroup) finish(child);
+    bake(g);
+  }
+  finish(bodyPivot);
+  // Sample the actual baked sole (including toes) once. Motion then uses two lookups per leg.
+  for (const leg of r.legs) {
+    const verts = leg.children[0].geometry.attributes.position;
+    leg.userData.sole = Float32Array.from({ length: 81 }, (_, i) => {
+      const angle = (i - 40) / 100,
+        c = Math.cos(angle),
+        s = Math.sin(angle);
+      let depth = 0;
+      for (let j = 0; j < verts.count; j++)
+        depth = Math.max(depth, s * verts.getZ(j) - c * verts.getY(j));
+      return depth;
     });
   }
-  addCuteBeadEyes(rig.headPivot, 0.13, 0.49, 0.31, 0.042);
-  return rig;
-}
-
-function buildCrane() {
-  const rig = makeRig();
-  const white = toyMat('#ffffff');
-  const black = toyMat('#23252a');
-  const red = toyMat('#e63946');
-  const beakMat = toyMat('#f2c14e');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.32, 12, 10), white, [0, 0.96, 0], [0, 0, 0], [0.82, 0.78, 1.38]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.26, 10, 8), black, [0, 0.98, -0.35], [0, 0, 0], [0.75, 0.68, 0.9]);
-  [-0.1, 0.1].forEach((x) => addPart(rig.bodyPivot, new THREE.CylinderGeometry(0.028, 0.025, 0.85, 6), black, [x, 0.42, 0]));
-
-  rig.headPivot.position.set(0, 1.15, 0.34);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.CylinderGeometry(0.055, 0.072, 0.62, 8), white, [0, 0.3, 0.04]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.11, 10, 8), white, [0, 0.64, 0.08]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.055, 8, 6), red, [0, 0.74, 0.08]); // 朱红丹顶！
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.036, 0.26, 6), beakMat, [0, 0.63, 0.26], [Math.PI / 2, 0, 0]);
-  addCuteBeadEyes(rig.headPivot, 0.075, 0.66, 0.14, 0.025);
-  return rig;
-}
-
-// ===========================================================================
-// 3. 温泉湿地与水豚乐园
-// ===========================================================================
-function buildCapybara(withOrange) {
-  const rig = makeRig();
-  const brown = toyMat('#a67953');
-  const darkBrown = toyMat('#6b4b32');
-  const orangeMat = toyMat('#ff9922', { roughness: 0.45 });
-  const leafMat = toyMat('#54a848');
-
-  // 佛系圆润胖水豚躯干（半泡在温泉水中）
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.5, 14, 12), brown, [0, 0.38, 0], [0, 0, 0], [0.95, 0.85, 1.35]);
-  rig.headPivot.position.set(0, 0.64, 0.56);
-  rig.bodyPivot.add(rig.headPivot);
-  // 标志性方圆敦厚水豚大脸！
-  addPart(rig.headPivot, new THREE.BoxGeometry(0.42, 0.38, 0.54), brown, [0, 0.02, 0.12]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.24, 10, 8), brown, [0, 0.02, 0.02], [0, 0, 0], [0.95, 0.9, 1.2]);
-  // 佛系眯眯眼（细长温柔线条）
-  [-0.18, 0.18].forEach((x) => {
-    addPart(rig.headPivot, new THREE.BoxGeometry(0.08, 0.022, 0.03), darkBrown, [x, 0.08, 0.36]);
-    addPart(rig.headPivot, new THREE.SphereGeometry(0.068, 7, 6), darkBrown, [x * 1.15, 0.21, -0.05]);
-  });
-
-  // 灵魂标配：头顶稳稳顶着一颗可爱小橘子！🍊
-  if (withOrange) {
-    addPart(rig.headPivot, new THREE.SphereGeometry(0.145, 10, 8), orangeMat, [0, 0.34, 0.12], [0, 0, 0], [1.05, 0.88, 1.05]);
-    addPart(rig.headPivot, new THREE.BoxGeometry(0.08, 0.025, 0.12), leafMat, [0.05, 0.47, 0.12], [0.2, 0.4, 0]);
-  }
-  return rig;
-}
-
-function buildFlamingo() {
-  const rig = makeRig();
-  const pink = toyMat('#ff85a2');
-  const darkTip = toyMat('#29292e');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.32, 12, 10), pink, [0, 1.02, 0], [0, 0, 0], [0.82, 0.82, 1.25]);
-  // 经典单脚站立 + 另一条蜷起
-  addPart(rig.bodyPivot, new THREE.CylinderGeometry(0.028, 0.024, 0.92, 6), pink, [0, 0.46, 0]);
-  addPart(rig.bodyPivot, new THREE.CylinderGeometry(0.025, 0.022, 0.42, 6), pink, [0.12, 0.68, 0.06], [0.7, 0, -0.3]);
-
-  rig.headPivot.position.set(0, 1.18, 0.3);
-  rig.bodyPivot.add(rig.headPivot);
-  const sCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0, 0.25, 0.16),
-    new THREE.Vector3(0, 0.56, -0.05),
-    new THREE.Vector3(0, 0.72, 0.12),
-  ]);
-  addPart(rig.headPivot, new THREE.TubeGeometry(sCurve, 12, 0.052, 7, false), pink);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.105, 8, 8), pink, [0, 0.74, 0.16]);
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.048, 0.18, 6), darkTip, [0, 0.68, 0.28], [2.2, 0, 0]);
-  addCuteBeadEyes(rig.headPivot, 0.072, 0.76, 0.21, 0.024);
-  return rig;
-}
-
-function buildSwan() {
-  const rig = makeRig();
-  const white = toyMat('#ffffff');
-  const beak = toyMat('#ff9436');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.42, 12, 10), white, [0, 0.24, 0], [0, 0, 0], [0.85, 0.72, 1.38]);
-  rig.headPivot.position.set(0, 0.4, 0.42);
-  rig.bodyPivot.add(rig.headPivot);
-  const neckCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0, 0.26, 0.08),
-    new THREE.Vector3(0, 0.55, -0.06),
-    new THREE.Vector3(0, 0.66, 0.14),
-  ]);
-  addPart(rig.headPivot, new THREE.TubeGeometry(neckCurve, 12, 0.065, 8, false), white);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.115, 8, 8), white, [0, 0.66, 0.18]);
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.045, 0.16, 6), beak, [0, 0.64, 0.32], [Math.PI / 2, 0, 0]);
-  addCuteBeadEyes(rig.headPivot, 0.075, 0.68, 0.22, 0.025);
-  return rig;
-}
-
-function buildSeaOtter() {
-  const rig = makeRig();
-  const brown = toyMat('#856046');
-  const cream = toyMat('#e6d4be');
-  const shellMat = toyMat('#ffccd5');
-
-  // 躺平仰泳姿！
-  addPart(rig.bodyPivot, new THREE.CapsuleGeometry(0.24, 0.52, 8, 10), brown, [0, 0.16, 0], [Math.PI / 2, 0, 0]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.2, 10, 8), cream, [0, 0.3, 0.02], [0, 0, 0], [0.9, 0.6, 1.3]);
-  // 肚皮上抱着粉红小贝壳
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.12, 8, 6), shellMat, [0, 0.43, 0.04], [0, 0, 0], [1.1, 0.5, 1.0]);
-  // 扬起的小爪子
-  [-0.22, 0.22].forEach((x) => {
-    const p = addPart(rig.bodyPivot, new THREE.SphereGeometry(0.08, 7, 6), brown, [x, 0.36, 0.12]);
-    rig.legs.push(p);
-  });
-
-  rig.headPivot.position.set(0, 0.28, 0.42);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.21, 10, 8), cream);
-  addCuteBeadEyes(rig.headPivot, 0.09, 0.14, 0.1, 0.034);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.04, 6, 6), toyMat('#2e201a'), [0, 0.18, 0.02]);
-  return rig;
-}
-
-function buildDuck(isMama) {
-  const rig = makeRig();
-  const yellow = toyMat(isMama ? '#fff7d6' : '#ffe04d');
-  const beak = toyMat('#ff8c2e');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.32, 12, 10), yellow, [0, 0.2, 0], [0, 0, 0], [0.95, 0.82, 1.25]);
-  rig.headPivot.position.set(0, 0.44, 0.26);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.21, 10, 8), yellow);
-  addPart(rig.headPivot, new THREE.BoxGeometry(0.16, 0.07, 0.18), beak, [0, -0.02, 0.22]);
-  addCuteBeadEyes(rig.headPivot, 0.11, 0.05, 0.15, 0.036);
-  return rig;
-}
-
-function buildKoi(variant) {
-  const rig = makeRig();
-  const mainMat = toyMat(variant === 'gold' ? '#ffb703' : '#ffffff');
-  const accentMat = toyMat('#f2542d');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.2, 10, 8), mainMat, [0, 0.18, 0], [0, 0, 0], [0.7, 0.75, 1.85]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.14, 8, 6), accentMat, [0, 0.22, 0.12], [0, 0, 0], [0.85, 0.7, 1.1]);
-  rig.tailPivot.position.set(0, 0.18, -0.34);
-  addPart(rig.tailPivot, new THREE.ConeGeometry(0.16, 0.28, 4), accentMat, [0, 0, -0.1], [Math.PI / 2, 0, 0], [0.35, 1, 1]);
-  rig.bodyPivot.add(rig.tailPivot);
-  return rig;
-}
-
-// ===========================================================================
-// 4. 极地冰川企鹅湾
-// ===========================================================================
-function buildPenguin(isChick) {
-  const rig = makeRig();
-  const coat = toyMat(isChick ? '#b8c4cf' : '#252b36');
-  const belly = toyMat('#ffffff');
-  const gold = toyMat('#f6b73c');
-  const beak = toyMat('#f58a2c');
-
-  addPart(rig.bodyPivot, new THREE.CapsuleGeometry(0.28, 0.46, 8, 12), coat, [0, 0.48, 0]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.25, 10, 8), belly, [0, 0.44, 0.12], [0, 0, 0], [0.95, 1.25, 0.7]);
-  if (!isChick) {
-    // 帝企鹅颈部金黄渐变围领
-    addPart(rig.bodyPivot, new THREE.SphereGeometry(0.19, 8, 8), gold, [0, 0.74, 0.13], [0, 0, 0], [1.05, 0.55, 0.7]);
-  }
-  [-0.29, 0.29].forEach((x) => {
-    const wing = addPart(rig.bodyPivot, new THREE.BoxGeometry(0.08, 0.4, 0.16), coat, [x, 0.54, 0], [0, 0, x < 0 ? 0.22 : -0.22]);
-    rig.wings.push(wing);
-  });
-  [-0.12, 0.12].forEach((x) => addPart(rig.bodyPivot, new THREE.BoxGeometry(0.12, 0.06, 0.2), beak, [x, 0.04, 0.08]));
-
-  rig.headPivot.position.set(0, 0.9, 0.02);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.22, 10, 8), coat);
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.06, 0.2, 6), beak, [0, -0.02, 0.24], [Math.PI / 2, 0, 0]);
-  addCuteBeadEyes(rig.headPivot, 0.1, 0.05, 0.18, 0.036);
-  return rig;
-}
-
-function buildPolarBear() {
-  const rig = makeRig();
-  const snow = toyMat('#f6f9fc');
-  const dark = toyMat('#1e2228');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.68, 14, 12), snow, [0, 0.76, 0], [0, 0, 0], [0.95, 0.9, 1.38]);
-  [[-0.36, 0.42, 0.5], [0.36, 0.42, 0.5], [-0.36, 0.42, -0.5], [0.36, 0.42, -0.5]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y, z);
-    addPart(lg, new THREE.CylinderGeometry(0.18, 0.19, 0.46, 8), snow, [0, -0.2, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  rig.headPivot.position.set(0, 1.02, 0.82);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.38, 12, 10), snow, [0, 0, 0], [0, 0, 0], [0.96, 0.92, 1.2]);
-  [-0.25, 0.25].forEach((x) => addPart(rig.headPivot, new THREE.SphereGeometry(0.1, 8, 6), snow, [x, 0.28, -0.06]));
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.07, 8, 6), dark, [0, -0.04, 0.44]);
-  addCuteBeadEyes(rig.headPivot, 0.16, 0.08, 0.34, 0.048);
-  return rig;
-}
-
-function buildSeal() {
-  const rig = makeRig();
-  const pearl = toyMat('#d9e2e8');
-  const spot = toyMat('#9aa8b3');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.45, 14, 12), pearl, [0, 0.35, 0], [0, 0, 0], [0.98, 0.85, 1.48]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.18, 8, 6), spot, [0.28, 0.45, -0.1]);
-  // 可动小鳍脚（用于啪啪拍肚皮！）
-  [-0.4, 0.4].forEach((x) => {
-    const fl = new THREE.Group();
-    fl.position.set(x, 0.26, 0.2);
-    addPart(fl, new THREE.BoxGeometry(0.28, 0.08, 0.22), pearl, [x < 0 ? -0.08 : 0.08, 0, 0]);
-    rig.bodyPivot.add(fl);
-    rig.wings.push(fl);
-  });
-  addPart(rig.bodyPivot, new THREE.BoxGeometry(0.36, 0.08, 0.28), pearl, [0, 0.18, -0.68]);
-
-  rig.headPivot.position.set(0, 0.56, 0.52);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.28, 12, 10), pearl);
-  addCuteBeadEyes(rig.headPivot, 0.13, 0.06, 0.23, 0.048);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.05, 6, 6), toyMat('#25272b'), [0, -0.03, 0.28]);
-  return rig;
-}
-
-function buildFox(furHex, accentHex) {
-  const rig = makeRig();
-  const fur = toyMat(furHex);
-  const white = toyMat(accentHex);
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.34, 12, 10), fur, [0, 0.48, 0], [0, 0, 0], [0.85, 0.82, 1.38]);
-  [[-0.16, 0.3, 0.32], [0.16, 0.3, 0.32], [-0.16, 0.3, -0.32], [0.16, 0.3, -0.32]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y, z);
-    addPart(lg, new THREE.CylinderGeometry(0.06, 0.05, 0.32, 6), fur, [0, -0.15, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  rig.headPivot.position.set(0, 0.72, 0.44);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.24, 10, 8), fur, [0, 0, 0], [0, 0, 0], [1.05, 0.9, 1.15]);
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.11, 0.26, 7), white, [0, -0.04, 0.28], [Math.PI / 2, 0, 0]);
-  [-0.16, 0.16].forEach((x) => addPart(rig.headPivot, new THREE.ConeGeometry(0.09, 0.24, 6), fur, [x, 0.22, -0.02], [0, 0, x < 0 ? 0.2 : -0.2]));
-  addCuteBeadEyes(rig.headPivot, 0.11, 0.05, 0.2, 0.038);
-
-  rig.tailPivot.position.set(0, 0.5, -0.46);
-  addPart(rig.tailPivot, new THREE.SphereGeometry(0.18, 10, 8), fur, [0, 0.05, -0.25], [0, 0, 0], [0.85, 0.85, 1.75]);
-  addPart(rig.tailPivot, new THREE.SphereGeometry(0.13, 8, 6), white, [0, 0.06, -0.52]);
-  rig.bodyPivot.add(rig.tailPivot);
-  return rig;
-}
-
-// ===========================================================================
-// 5. 童话森林与鸟语林
-// ===========================================================================
-function buildAlpaca(isBrown) {
-  const rig = makeRig();
-  const wool = toyMat(isBrown ? '#c99363' : '#fffaf0', { roughness: 0.94, flat: true });
-  const face = toyMat(isBrown ? '#edd1b4' : '#f7e5d2');
-
-  addPart(rig.bodyPivot, new THREE.DodecahedronGeometry(0.46, 1), wool, [0, 0.85, 0], [0, 0, 0], [0.95, 0.92, 1.35]);
-  [[-0.22, 0.54, 0.36], [0.22, 0.54, 0.36], [-0.22, 0.54, -0.36], [0.22, 0.54, -0.36]].forEach(([x, y, z]) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, y, z);
-    addPart(lg, new THREE.CylinderGeometry(0.1, 0.08, 0.56, 7), wool, [0, -0.26, 0]);
-    rig.bodyPivot.add(lg);
-    rig.legs.push(lg);
-  });
-
-  rig.headPivot.position.set(0, 1.15, 0.48);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.CylinderGeometry(0.18, 0.22, 0.72, 8), wool, [0, 0.34, 0]);
-  addPart(rig.headPivot, new THREE.DodecahedronGeometry(0.28, 1), wool, [0, 0.76, 0.06]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.16, 8, 8), face, [0, 0.72, 0.24]);
-  [-0.14, 0.14].forEach((x) => addPart(rig.headPivot, new THREE.ConeGeometry(0.065, 0.24, 6), wool, [x, 1.02, 0.04], [0, 0, x < 0 ? 0.15 : -0.15]));
-  addCuteBeadEyes(rig.headPivot, 0.1, 0.78, 0.32, 0.04);
-  return rig;
-}
-
-function buildLopRabbit(variant) {
-  const rig = makeRig();
-  const col = variant === 'caramel' ? '#dfa878' : variant === 'white' ? '#ffffff' : '#f7ebd4';
-  const fur = toyMat(col);
-  const pink = toyMat('#f7b5c4');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.28, 12, 10), fur, [0, 0.26, 0], [0, 0, 0], [0.95, 0.9, 1.2]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.1, 8, 6), toyMat('#ffffff'), [0, 0.24, -0.32]);
-
-  rig.headPivot.position.set(0, 0.48, 0.22);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.21, 10, 8), fur);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.036, 6, 6), pink, [0, -0.02, 0.2]);
-  // 标志性软绵长垂耳！
-  [-0.22, 0.22].forEach((x) => {
-    const ear = addPart(rig.headPivot, new THREE.CapsuleGeometry(0.062, 0.26, 4, 8), fur, [x, -0.06, -0.02], [0, 0, x < 0 ? 0.22 : -0.22]);
-    rig.wings.push(ear);
-  });
-  addCuteBeadEyes(rig.headPivot, 0.1, 0.05, 0.16, 0.038);
-  return rig;
-}
-
-function buildHedgehog() {
-  const rig = makeRig();
-  const spines = toyMat('#785e4b', { flat: true });
-  const cream = toyMat('#f2dec4');
-
-  addPart(rig.bodyPivot, new THREE.DodecahedronGeometry(0.28, 1), spines, [0, 0.24, -0.04], [0, 0, 0], [1.0, 0.85, 1.18]);
-  rig.headPivot.position.set(0, 0.22, 0.22);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.16, 0.28, 8), cream, [0, 0, 0.1], [Math.PI / 2, 0, 0]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.035, 6, 6), toyMat('#1e1d20'), [0, 0, 0.25]);
-  addCuteBeadEyes(rig.headPivot, 0.08, 0.05, 0.12, 0.028);
-  return rig;
-}
-
-function buildSquirrel() {
-  const rig = makeRig();
-  const rust = toyMat('#c9703a');
-  const cream = toyMat('#fae8cc');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.2, 10, 8), rust, [0, 0.26, 0], [0, 0, 0], [0.9, 1.1, 1.0]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.13, 8, 6), cream, [0, 0.24, 0.11]);
-  rig.headPivot.position.set(0, 0.5, 0.06);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.16, 10, 8), rust);
-  [-0.1, 0.1].forEach((x) => addPart(rig.headPivot, new THREE.ConeGeometry(0.045, 0.12, 5), rust, [x, 0.16, 0]));
-  addCuteBeadEyes(rig.headPivot, 0.08, 0.04, 0.13, 0.032);
-
-  // 蓬松大问号尾！
-  rig.tailPivot.position.set(0, 0.24, -0.18);
-  const qCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0, 0.22, -0.22),
-    new THREE.Vector3(0, 0.56, -0.18),
-    new THREE.Vector3(0, 0.52, -0.02),
-  ]);
-  addPart(rig.tailPivot, new THREE.TubeGeometry(qCurve, 12, 0.11, 7, false), rust);
-  rig.bodyPivot.add(rig.tailPivot);
-  return rig;
-}
-
-function buildOwl() {
-  const rig = makeRig();
-  const brown = toyMat('#8c6b50');
-  const cream = toyMat('#f2e3c9');
-  const amber = toyMat('#f2a829', { emissive: '#e08b1b', emissiveIntensity: 0.25 });
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.28, 12, 10), brown, [0, 0.3, 0], [0, 0, 0], [0.95, 1.15, 0.92]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.2, 10, 8), cream, [0, 0.26, 0.14], [0, 0, 0], [0.95, 1.05, 0.65]);
-
-  rig.headPivot.position.set(0, 0.62, 0);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.24, 12, 10), brown, [0, 0, 0], [0, 0, 0], [1.1, 0.95, 0.96]);
-  // 标志性超大圆滚滚琥珀眼
-  [-0.1, 0.1].forEach((x) => {
-    addPart(rig.headPivot, new THREE.SphereGeometry(0.085, 8, 8), amber, [x, 0.03, 0.2]);
-    addPart(rig.headPivot, new THREE.SphereGeometry(0.045, 6, 6), toyMat('#151517'), [x, 0.03, 0.26]);
-  });
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.045, 0.12, 5), toyMat('#f2b632'), [0, -0.04, 0.24], [Math.PI / 2, 0, 0]);
-  return rig;
-}
-
-function buildPeacock() {
-  const rig = makeRig();
-  const royalBlue = toyMat('#1c6ea4', { roughness: 0.35, metalness: 0.18 });
-  const emerald = toyMat('#26a67e', { roughness: 0.38, metalness: 0.15 });
-  const gold = toyMat('#f4c644', { emissive: '#b58414', emissiveIntensity: 0.2 });
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.32, 12, 10), royalBlue, [0, 0.58, 0], [0, 0, 0], [0.85, 0.85, 1.25]);
-  [-0.1, 0.1].forEach((x) => addPart(rig.bodyPivot, new THREE.CylinderGeometry(0.03, 0.025, 0.45, 6), toyMat('#b59058'), [x, 0.22, 0]));
-
-  rig.headPivot.position.set(0, 0.8, 0.34);
-  rig.bodyPivot.add(rig.headPivot);
-  addPart(rig.headPivot, new THREE.CylinderGeometry(0.075, 0.1, 0.45, 8), royalBlue, [0, 0.2, 0]);
-  addPart(rig.headPivot, new THREE.SphereGeometry(0.13, 10, 8), royalBlue, [0, 0.45, 0.04]);
-  addPart(rig.headPivot, new THREE.ConeGeometry(0.04, 0.14, 5), toyMat('#f2b632'), [0, 0.43, 0.18], [Math.PI / 2, 0, 0]);
-  addCuteBeadEyes(rig.headPivot, 0.08, 0.47, 0.11, 0.028);
-
-  // 华丽闪耀开屏大羽扇！（可摇曳抖动）
-  rig.tailPivot.position.set(0, 0.72, -0.36);
-  const featherCount = 11;
-  for (let i = 0; i < featherCount; i++) {
-    const t = i / (featherCount - 1) - 0.5;
-    const ang = t * 2.25;
-    const len = 1.48 - Math.abs(t) * 0.35;
-    const f = new THREE.Group();
-    f.rotation.z = -ang;
-    addPart(f, new THREE.BoxGeometry(0.24, len, 0.04), emerald, [0, len * 0.5, 0]);
-    addPart(f, new THREE.SphereGeometry(0.11, 8, 6), gold, [0, len * 0.88, 0.03], [0, 0, 0], [0.95, 1.15, 0.4]);
-    addPart(f, new THREE.SphereGeometry(0.055, 6, 6), royalBlue, [0, len * 0.88, 0.06], [0, 0, 0], [0.9, 1.1, 0.4]);
-    rig.tailPivot.add(f);
-  }
-  rig.bodyPivot.add(rig.tailPivot);
-  return rig;
-}
-
-function buildPigeon() {
-  const rig = makeRig();
-  const white = toyMat('#ffffff');
-  const beak = toyMat('#f2a65a');
-
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.2, 10, 8), white, [0, 0, 0], [0, 0, 0], [0.85, 0.75, 1.35]);
-  addPart(rig.bodyPivot, new THREE.SphereGeometry(0.12, 8, 8), white, [0, 0.08, 0.24]);
-  addPart(rig.bodyPivot, new THREE.ConeGeometry(0.035, 0.11, 5), beak, [0, 0.07, 0.36], [Math.PI / 2, 0, 0]);
-
-  [-1, 1].forEach((side) => {
-    const w = new THREE.Group();
-    w.position.set(side * 0.14, 0.04, 0.02);
-    addPart(w, new THREE.BoxGeometry(0.55, 0.04, 0.24), white, [side * 0.26, 0, 0]);
-    rig.bodyPivot.add(w);
-    rig.wings.push(w);
-  });
-  return rig;
+  const bounds = new T.Box3().setFromObject(root, true);
+  r.size = bounds.getSize(new T.Vector3());
+  r.center = bounds.getCenter(new T.Vector3());
+  return r;
 }

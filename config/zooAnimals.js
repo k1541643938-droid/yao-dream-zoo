@@ -19,8 +19,8 @@ export const ZOO_ZONES = [
     icon: '🦒',
     subtitle: '长颈鹿、非洲象、狮群与狐獴哨兵',
     center: [48, 0, 2],
-    cameraPos: [30, 15, 24],
-    cameraTarget: [48, 1.2, 2],
+    cameraPos: [46, 19, 27],
+    cameraTarget: [48, 0.78, 4.3],
     accentColor: '#eab354',
   },
   {
@@ -29,8 +29,8 @@ export const ZOO_ZONES = [
     icon: '🐼',
     subtitle: '滚滚大熊猫、举爪小熊猫与梅花鹿',
     center: [28, 0, -45],
-    cameraPos: [16, 13.5, -24],
-    cameraTarget: [28, 1.0, -45],
+    cameraPos: [29, 17, -22],
+    cameraTarget: [28, 0.67, -43],
     accentColor: '#69b578',
   },
   {
@@ -39,8 +39,8 @@ export const ZOO_ZONES = [
     icon: '🍊',
     subtitle: '头顶小橘子泡温泉的卡皮巴拉与火烈鸟',
     center: [-48, 0, 2],
-    cameraPos: [-30, 13.5, 22],
-    cameraTarget: [-48, 0.8, 2],
+    cameraPos: [-46, 20, 27],
+    cameraTarget: [-48, 0.72, 4.35],
     accentColor: '#f4a261',
   },
   {
@@ -49,8 +49,8 @@ export const ZOO_ZONES = [
     icon: '🐧',
     subtitle: '滑冰梯企鹅群、北极熊母子与梦幻极光',
     center: [-30, 0, -45],
-    cameraPos: [-20, 8.8, -23],
-    cameraTarget: [-30, 3.8, -48],
+    cameraPos: [-24, 15, -24],
+    cameraTarget: [-30, 0.88, -44],
     accentColor: '#7dc8e8',
   },
   {
@@ -59,8 +59,8 @@ export const ZOO_ZONES = [
     icon: '🦚',
     subtitle: '羊驼、垂耳兔、开屏孔雀与热气球',
     center: [0, 0, 49],
-    cameraPos: [14, 14, 70],
-    cameraTarget: [0, 1.2, 48],
+    cameraPos: [2, 15.5, 71],
+    cameraTarget: [0, 0.75, 49.5],
     accentColor: '#b794f4',
   },
 ];
@@ -81,7 +81,7 @@ export const WILD_SPECIES = [
     bubbles: ['高处的嫩树叶特别甜~', '从这里能望见整个梦幻动物园！', '（优雅地弯下长脖子）'],
     instances: [
       { pos: [41, 0, -7], rotY: 0.6, scale: 1.08, variant: 'tall' },
-      { pos: [44.5, 0, -9.5], rotY: -0.5, scale: 0.92, variant: 'young' },
+      { pos: [45.1, 0, -6.6], rotY: -0.5, scale: 0.92, variant: 'young' },
     ],
   },
   {
@@ -108,8 +108,8 @@ export const WILD_SPECIES = [
     fact: '别看雄狮拥有威风凛凛的蓬松大鬃毛，其实它们每天要睡十几个小时，本质是超大号傲娇大猫！',
     bubbles: ['本草原之王只是在闭目养神…', '（甩了甩蓬松金棕色鬃毛）', '嗷呜~今天草原阳光刚刚好！'],
     instances: [
-      { pos: [46, 0, 10], rotY: 2.5, scale: 1.05, variant: 'male' },
-      { pos: [49.5, 0, 11.2], rotY: 2.9, scale: 0.94, variant: 'female' },
+      { pos: [46, 0, 10], rotY: 0.5, scale: 1.05, variant: 'male' },
+      { pos: [49.5, 0, 11.2], rotY: -0.53, scale: 0.94, variant: 'female' },
     ],
   },
   {
@@ -137,7 +137,7 @@ export const WILD_SPECIES = [
     fact: '河马皮肤娇嫩怕晒，白天几乎都泡在凉爽的草原水塘里，只露出圆滚滚的小耳朵和眼睛冒泡。',
     bubbles: ['咕噜咕噜…水塘里好凉快呀~', '张大嘴巴准备接住小零食！'],
     instances: [
-      { pos: [52.5, -0.15, 5.5], rotY: -2.2, scale: 1.05 },
+      { pos: [52.5, 0, 5.5], rotY: -0.41, scale: 1.05 },
     ],
   },
   {
@@ -150,7 +150,7 @@ export const WILD_SPECIES = [
     fact: '鸵鸟是世界上奔跑速度最快的两足鸟类，长长的睫毛能帮它挡住草原风沙。',
     bubbles: ['要不要和我比一比谁跑得更快？', '（眨眨扑闪扑闪的长睫毛）'],
     instances: [
-      { pos: [57, 0, -9], rotY: -2.4, scale: 1.0 },
+      { pos: [57, 0, -7], rotY: -2.4, scale: 1.0 },
     ],
   },
   {
@@ -163,9 +163,9 @@ export const WILD_SPECIES = [
     fact: '狐獴家族永远会派成员笔直站立在土坡上四处张望放哨，黑眼圈天然自带防晒墨镜效果！',
     bubbles: ['左看看…右看看…报告！发现可爱人类！', '站得笔直才显得我们专业！', '小肚子晒得暖烘烘的~'],
     instances: [
-      { pos: [42.5, 0.35, 1.8], rotY: -1.1, scale: 1.0 },
-      { pos: [43.6, 0.3, 2.5], rotY: -1.5, scale: 0.92 },
-      { pos: [42.8, 0.25, 3.2], rotY: -0.8, scale: 0.85 },
+      { pos: [42.5, 0, 1.8], rotY: -1.1, scale: 1.0 },
+      { pos: [43.6, 0, 2.5], rotY: -1.5, scale: 0.92 },
+      { pos: [42.8, 0, 3.2], rotY: -0.8, scale: 0.85 },
     ],
   },
 
@@ -180,7 +180,7 @@ export const WILD_SPECIES = [
     fact: '圆滚滚的黑白糯米团子！每天一半以上的时间都在抱紧鲜嫩竹子咔嚓咔嚓干饭，吃饱就地翻滚。',
     bubbles: ['咔嚓咔嚓…今天的竹笋特别脆嫩！', '（滚成一颗黑白糯米团子）', '别拍了，再拍我就靠卖萌收费啦！'],
     instances: [
-      { pos: [24.5, 0, -42], rotY: -0.4, scale: 1.05, variant: 'eating' },
+      { pos: [25.2, 0, -41.65], rotY: -0.4, scale: 1.05, variant: 'eating' },
       { pos: [30.2, 0, -45.5], rotY: 0.8, scale: 0.82, variant: 'rolling' },
       { pos: [27.0, 0, -49.5], rotY: -0.9, scale: 1.0, variant: 'lounging' },
     ],
@@ -223,7 +223,7 @@ export const WILD_SPECIES = [
     bubbles: ['（轻轻点点头，朝你致意）', '微风吹过竹叶的声音真好听呀~'],
     instances: [
       { pos: [35.5, 0, -49], rotY: -1.9, scale: 1.05, variant: 'stag' },
-      { pos: [38.2, 0, -46.8], rotY: -2.3, scale: 0.92, variant: 'doe' },
+      { pos: [36.73, 0, -45.72], rotY: -2.3, scale: 0.92, variant: 'doe' },
     ],
   },
   {
@@ -236,7 +236,7 @@ export const WILD_SPECIES = [
     fact: '通体洁白、翅羽墨黑、头顶一点鲜艳朱红的丹顶鹤，常在浅溪边舒展双翅翩翩起舞。',
     bubbles: ['在清溪边跳一支优雅的芭蕾~', '（轻轻展开雪白修长的翅膀）'],
     instances: [
-      { pos: [29.8, 0.02, -39.2], rotY: -0.6, scale: 1.05 },
+      { pos: [29.8, 0, -39.2], rotY: -0.6, scale: 1.05 },
     ],
   },
 
@@ -251,9 +251,9 @@ export const WILD_SPECIES = [
     fact: '万物皆可做朋友的佛系水豚！泡在冒热气的露天温泉里头顶一颗小橘子，任凭世界喧嚣我自岿然不动。',
     bubbles: ['情绪极其稳定中… 🍊', '温泉水温 42°C，橘子也没掉，满分。', '咕噜咕噜…欢迎一起来泡汤呀~'],
     instances: [
-      { pos: [-47.8, -0.05, 1.5], rotY: 0.5, scale: 1.05, variant: 'orange' },
-      { pos: [-50.0, -0.05, 3.2], rotY: 1.2, scale: 0.96, variant: 'orange' },
-      { pos: [-46.2, -0.05, 4.0], rotY: -0.4, scale: 0.78, variant: 'baby' },
+      { pos: [-47.8, 0, 1.5], rotY: 0.5, scale: 1.05, variant: 'orange' },
+      { pos: [-50.0, 0, 3.2], rotY: 1.2, scale: 0.96, variant: 'orange' },
+      { pos: [-46.2, 0, 4.0], rotY: -0.4, scale: 0.78, variant: 'baby' },
     ],
   },
   {
@@ -281,8 +281,8 @@ export const WILD_SPECIES = [
     fact: '纯白如雪的白天鹅一生忠于伴侣，双双并肩游在水面时，修长脖颈常会自然勾勒出浪漫爱心。',
     bubbles: ['在水面画出一道道温柔波纹~', '与你并肩游弋，每天都是好天气。'],
     instances: [
-      { pos: [-53.5, -0.05, -6.5], rotY: 0.8, scale: 1.0 },
-      { pos: [-51.8, -0.05, -7.8], rotY: -0.9, scale: 0.96 },
+      { pos: [-53.5, 0, -6.5], rotY: 0.8, scale: 1.0 },
+      { pos: [-51.8, 0, -7.8], rotY: -0.9, scale: 0.96 },
     ],
   },
   {
@@ -295,7 +295,7 @@ export const WILD_SPECIES = [
     fact: '海獭喜欢舒服地仰躺在清凉水面上，把心爱的小贝壳抱在毛茸茸的肚皮上当餐桌！',
     bubbles: ['躺平仰泳，肚皮上放着我最爱的贝壳~', '（挥挥毛茸茸的小爪子打招呼）'],
     instances: [
-      { pos: [-44.5, -0.04, 9.8], rotY: 0.4, scale: 1.0 },
+      { pos: [-44.5, 0, 9.8], rotY: 0.4, scale: 1.0 },
     ],
   },
   {
@@ -308,9 +308,9 @@ export const WILD_SPECIES = [
     fact: '鸭妈妈带着毛茸茸的小黄鸭排成整齐的一字纵队滑行在水面上，治愈指数瞬间拉满！',
     bubbles: ['嘎嘎！小船队全速前进！', '排好队不要掉队哦，嘎~'],
     instances: [
-      { pos: [-49.5, -0.04, 10.5], rotY: 0.6, scale: 1.0, variant: 'mama' },
-      { pos: [-50.8, -0.04, 11.4], rotY: 0.6, scale: 0.62, variant: 'duckling' },
-      { pos: [-51.8, -0.04, 12.1], rotY: 0.6, scale: 0.58, variant: 'duckling' },
+      { pos: [-49.5, 0, 10.5], rotY: 0.6, scale: 1.0, variant: 'mama' },
+      { pos: [-50.8, 0, 11.4], rotY: 0.6, scale: 0.62, variant: 'duckling' },
+      { pos: [-51.8, 0, 12.1], rotY: 0.6, scale: 0.58, variant: 'duckling' },
     ],
   },
   {
@@ -323,8 +323,8 @@ export const WILD_SPECIES = [
     fact: '被称为“水中活宝石”的红白与黄金锦鲤，看见它游过据说会收获一整年的幸运与甜蜜！',
     bubbles: ['转走这只锦鲤，今天好运爆棚！ ✨', '咕噜~在水波光影里转个圈~'],
     instances: [
-      { pos: [-39.2, -0.18, 4.2], rotY: 0.3, scale: 1.0, variant: 'redwhite' },
-      { pos: [-40.4, -0.18, 5.4], rotY: 2.1, scale: 0.92, variant: 'gold' },
+      { pos: [-39.2, 0, 4.2], rotY: 0.3, scale: 1.0, variant: 'redwhite' },
+      { pos: [-40.4, 0, 5.4], rotY: 2.1, scale: 0.92, variant: 'gold' },
     ],
   },
 
@@ -340,10 +340,10 @@ export const WILD_SPECIES = [
     bubbles: ['摇摆摇摆~走一步晃三下！', '咻——滑冰梯太好玩啦！', '有冰镇小鱼干吗？企鹅最爱！'],
     instances: [
       { pos: [-26.5, 0, -41.5], rotY: 0.5, scale: 1.05, variant: 'waddle' },
-      { pos: [-28.5, 0, -40.2], rotY: 0.9, scale: 0.96, variant: 'waddle' },
+      { pos: [-27.6, 0, -38.9], rotY: 0.9, scale: 0.96, variant: 'waddle' },
       { pos: [-25.2, 0, -44.0], rotY: 0.2, scale: 0.9, variant: 'waddle' },
-      { pos: [-32.5, 0.2, -45.0], rotY: 1.2, scale: 0.95, variant: 'slider' },
-      { pos: [-31.0, 0, -42.5], rotY: 0.7, scale: 0.75, variant: 'chick' },
+      { pos: [-31, 2.62, -52], rotY: 0, scale: 0.95, variant: 'slider' },
+      { pos: [-29.8, 0, -37.6], rotY: 0.7, scale: 0.75, variant: 'chick' },
     ],
   },
   {
@@ -357,7 +357,7 @@ export const WILD_SPECIES = [
     bubbles: ['夜晚看极光的时候，依偎在一起最暖和~', '（熊宝宝蹭了蹭妈妈的大爪子）'],
     instances: [
       { pos: [-37.5, 0, -48.5], rotY: 0.85, scale: 1.1, variant: 'mama' },
-      { pos: [-35.2, 0, -46.8], rotY: 0.65, scale: 0.62, variant: 'cub' },
+      { pos: [-35.2, 0, -46.1], rotY: 0.65, scale: 0.62, variant: 'cub' },
     ],
   },
   {
@@ -370,7 +370,7 @@ export const WILD_SPECIES = [
     fact: '圆滚滚的斑海豹一开心就会用两只小鳍脚“啪啪啪”拍打圆肚皮，可爱到犯规！',
     bubbles: ['啪啪啪~给你表演海豹鼓掌！', '（挺起圆润小肚皮晒雪地阳光）'],
     instances: [
-      { pos: [-23.5, 0.05, -48.2], rotY: -0.6, scale: 1.0 },
+      { pos: [-23.5, 0, -48.2], rotY: -0.6, scale: 1.0 },
     ],
   },
   {
@@ -453,7 +453,7 @@ export const WILD_SPECIES = [
     fact: '高举蓬松大尾巴像个大大的问号，抱着松果在树桩与枝头敏捷跳跃的小机灵。',
     bubbles: ['咔哧咔哧~树洞里存满了过冬的小零食！', '看我蓬松的大问号尾巴！'],
     instances: [
-      { pos: [-9.2, 1.35, 52.5], rotY: 0.9, scale: 1.0 },
+      { pos: [-9.2, 0, 52.5], rotY: 0.9, scale: 1.0 },
     ],
   },
   {
@@ -466,7 +466,7 @@ export const WILD_SPECIES = [
     fact: '白天在枝头打盹卖萌、夜晚在星光下睁开圆滚滚大眼睛的森林守护者，脑袋能灵巧旋转！',
     bubbles: ['咕咕~今晚的星空和花瓣都很美哦。', '（滴溜溜转了转圆圆的大脑袋）'],
     instances: [
-      { pos: [10.6, 2.35, 53.2], rotY: -2.1, scale: 1.0 },
+      { pos: [10.6, 0, 53.2], rotY: -0.75, scale: 1.0 },
     ],
   },
   {
@@ -479,7 +479,7 @@ export const WILD_SPECIES = [
     fact: '每片尾羽都镶嵌着翠绿与金蓝交织的“眼斑”，轻轻一抖便为你展开如星河般的华丽羽扇！',
     bubbles: ['为你展开今天最华丽的一场开屏 ✨', '（微微抖动闪耀着宝石光泽的尾羽）'],
     instances: [
-      { pos: [1.5, 0, 52.8], rotY: -2.9, scale: 1.1 },
+      { pos: [1.5, 0, 52.8], rotY: -0.16, scale: 1.1 },
     ],
   },
   {
@@ -492,9 +492,9 @@ export const WILD_SPECIES = [
     fact: '洁白轻盈的和平白鸽在童话森林和热气球之间惬意盘旋，传递着来自云端的温柔祝福。',
     bubbles: ['咕咕~从云端俯瞰整个动物园超浪漫！', '带着满满的祝福在天空划出弧线 🕊️'],
     instances: [
-      { pos: [-2, 8.8, 48], rotY: 0, scale: 1.0, orbitRadius: 9.5, orbitSpeed: 0.45, orbitPhase: 0 },
-      { pos: [3, 9.6, 50], rotY: 2.1, scale: 0.95, orbitRadius: 11.2, orbitSpeed: 0.38, orbitPhase: 2.1 },
-      { pos: [0, 10.4, 46], rotY: 4.2, scale: 0.9, orbitRadius: 8.2, orbitSpeed: 0.52, orbitPhase: 4.2 },
+      { pos: [0, 7.55, 49], rotY: 0, scale: 1.0, orbitRadius: 4.3, orbitSpeed: 0.45, orbitPhase: 0 },
+      { pos: [0, 8.7, 49], rotY: 2.1, scale: 0.95, orbitRadius: 4.85, orbitSpeed: 0.38, orbitPhase: 2.1 },
+      { pos: [0, 9.85, 49], rotY: 4.2, scale: 0.9, orbitRadius: 3.8, orbitSpeed: 0.52, orbitPhase: 4.2 },
     ],
   },
 ];

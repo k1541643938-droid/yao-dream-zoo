@@ -1,3 +1,6 @@
+import {group,form,oval,rod,curve,bake} from './clay.js';
+import {pools,waterY,basinDepth,lookout,owlPerch,slideStart,slidePoint,reserve,obstacles} from './habitats.js';
+export {slideStart,slideEnd,slidePoint,slideSlope} from './habitats.js';
 import * as THREE from 'three';
 
 /**
@@ -25,6 +28,8 @@ const FLAT_HUBS = [
 ];
 
 export function getTerrainHeight(x, z) {
+  const depth = basinDepth(x,z);
+  if (depth) return -depth;
   const distCenter = Math.hypot(x, z);
   if (distCenter > 92) {
     return -2.4 - (distCenter - 92) * 0.18;
@@ -234,6 +239,7 @@ function createRosePillowTexture() {
  */
 export function buildZooWorld(scene) {
   const worldGroup = new THREE.Group();
+  worldGroup.name='park scenery';
   scene.add(worldGroup);
 
   const rand = seededRandom(20260520);
@@ -249,7 +255,8 @@ export function buildZooWorld(scene) {
     depthWrite: false,
   });
   const animatedProps = {
-    waterMeshes: [],
+    ripples: [],
+    floaters: [],
     steamPuffs: [],
     butterflies: [],
     balloons: [],
@@ -264,7 +271,8 @@ export function buildZooWorld(scene) {
   // =========================================================================
   // 1. 地形与周围梦幻海面
   // =========================================================================
-  const terrainGeo = new THREE.PlaneGeometry(210, 210, 120, 120);
+  obstacles.length=0;
+  const terrainGeo = makeTerrain();
   terrainGeo.rotateX(-Math.PI / 2);
 
   const posAttr = terrainGeo.attributes.position;
@@ -273,7 +281,7 @@ export function buildZooWorld(scene) {
   const colMeadow = new THREE.Color('#8fd175');
   const colSavanna = new THREE.Color('#dfbe6f');
   const colPanda = new THREE.Color('#64ab6b');
-  const colPolar = new THREE.Color('#eef7fc');
+  const colPolar = new THREE.Color('#cbe0f6');
   const colWetland = new THREE.Color('#77b978');
   const colForest = new THREE.Color('#97d87c');
   const colSand = new THREE.Color('#e8d5a8');
@@ -301,6 +309,7 @@ export function buildZooWorld(scene) {
     blendHub(0, 49, 22, colForest);
 
     // 海岸边缘沙滩色
+    if(y<0 && basinDepth(x,z)>0) tmpColor.lerp(new THREE.Color(0x88d6c7), Math.min(1,-y*2));
     const distC = Math.hypot(x, z);
     if (distC > 82) {
       const sandT = THREE.MathUtils.clamp((distC - 82) / 7, 0, 1);
@@ -308,7 +317,13 @@ export function buildZooWorld(scene) {
     }
 
     // 轻微手绘明暗起伏
-    const shade = 0.95 + Math.sin(x * 0.17) * Math.cos(z * 0.17) * 0.045;
+    let shade = 0.95 + Math.sin(x * 0.17) * Math.cos(z * 0.17) * 0.045;
+    if(distC>30 && distC<75) {
+      const wash=Math.cos(x*.63+Math.sin(z*.46))*Math.sin(z*.39+.25*Math.cos(x));
+      shade+=.09*wash+.038*Math.cos(z*1.2+x*.83);
+      const polar=Math.hypot(x+30,z+45);
+      if(polar<20) tmpColor.lerp(new THREE.Color('#8fc9ec'),.19+.12*wash);
+    }
     colors[i * 3] = tmpColor.r * shade;
     colors[i * 3 + 1] = tmpColor.g * shade;
     colors[i * 3 + 2] = tmpColor.b * shade;
@@ -321,7 +336,7 @@ export function buildZooWorld(scene) {
     vertexColors: true,
     roughness: 0.92,
     metalness: 0.0,
-    flatShading: true,
+    flatShading: false,
   });
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
@@ -340,7 +355,7 @@ export function buildZooWorld(scene) {
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
   oceanMesh.position.y = -1.65;
   worldGroup.add(oceanMesh);
-  animatedProps.waterMeshes.push(oceanMesh);
+
 
   // =========================================================================
   // 2. C 位核心：「专属萌宠秘密花园」
@@ -355,11 +370,14 @@ export function buildZooWorld(scene) {
   // =========================================================================
   // 4. 5 大主题生态园区地标建筑与水体
   // =========================================================================
+  const firstHabitat = worldGroup.children.length;
   buildSavannaZone(worldGroup, animatedProps);
   buildPandaValleyZone(worldGroup, nightLampBulbs, animatedProps);
   buildOnsenWetlandZone(worldGroup, nightLampBulbs, animatedProps);
   buildPolarBayZone(worldGroup, animatedProps);
   buildFairyForestZone(worldGroup, animatedProps);
+  const habitats = worldGroup.children.slice(firstHabitat);
+  habitats.forEach((habitat,i)=>plantUnderstory(habitat,FLAT_HUBS[i+1],i));
 
   // =========================================================================
   // 5. InstancedMesh 高性能草木花丛 + 竹林 + 云朵
@@ -373,23 +391,31 @@ export function buildZooWorld(scene) {
     nightPointLights,
     stringLightGlowMat,
     animatedProps,
-    update(elapsed, delta) {
+    update(elapsed, delta, camera) {
+      if(camera) habitats.forEach((g,i)=>{
+        const hub=FLAT_HUBS[i+1];
+        g.visible=Math.hypot(hub.x-camera.position.x,hub.z-camera.position.z)<56+camera.position.y;
+      });
       // 水面轻柔呼吸波动
-      for (let i = 0; i < animatedProps.waterMeshes.length; i++) {
-        const w = animatedProps.waterMeshes[i];
-        w.position.y = w.userData.baseY ?? w.position.y;
-        if (w.userData.baseY === undefined) w.userData.baseY = w.position.y;
-        w.position.y = w.userData.baseY + Math.sin(elapsed * 1.6 + i) * 0.035;
-      }
+      oceanMesh.position.y=-1.65+.035*Math.sin(elapsed*1.6);
+      animatedProps.floaters.forEach((obj,i)=>{
+        obj.position.y=.016+.028*Math.sin(elapsed*1.63+i*1.74);
+        obj.rotation.z=.071*Math.cos(elapsed*1.2+i);
+      });
+      animatedProps.ripples.forEach((ring,i)=>{
+        const u=(elapsed*.36+i*.37)%1;
+        ring.scale.setScalar(.17+u*.72);
+        ring.rotation.y=i+elapsed*.25;
+        ring.material.opacity=.68*Math.sin(Math.PI*u);
+      });
 
-      // 温泉上升白雾气团
       for (const puff of animatedProps.steamPuffs) {
         const t = (elapsed * puff.userData.speed + puff.userData.phase) % 1;
         puff.position.y = puff.userData.baseY + t * 2.5;
         puff.position.x = puff.userData.baseX + Math.sin(elapsed * 1.2 + puff.userData.phase * 6) * 0.25;
         const s = 0.35 + Math.sin(t * Math.PI) * 0.85;
         puff.scale.setScalar(s);
-        puff.material.opacity = Math.sin(t * Math.PI) * 0.45;
+        puff.material.opacity = Math.sin(t * Math.PI) * 0.19;
       }
 
       // 秘密花园外围花环上翩翩起舞的蝴蝶群（严格保持在中心区与特写镜头外围，杜绝贴镜头穿帮）
@@ -880,7 +906,7 @@ function buildPathwaysAndLamps(parent, nightLampBulbs, nightPointLights) {
     [24, -36],
     [-25, -36],
     [-39, 2],
-    [0, 39],
+    [0, 36],
   ];
 
   const stoneGeo = new THREE.CylinderGeometry(0.95, 1.05, 0.1, 8);
@@ -896,6 +922,7 @@ function buildPathwaysAndLamps(parent, nightLampBulbs, nightPointLights) {
       const pz = tz * f + nz * sway;
       const py = getTerrainHeight(px, pz);
 
+      if(Math.hypot(px,pz)>33 && (routeIdx===1 || routeIdx===3)) continue;
       const st = new THREE.Mesh(stoneGeo, stoneMat);
       st.position.set(px, py + 0.03, pz);
       st.scale.set(0.85 + (i % 2) * 0.22, 1, 0.78 + ((i + 1) % 2) * 0.18);
@@ -984,349 +1011,553 @@ function buildStreetLamp(nightLampBulbs, nightPointLights, addRealLight = false)
 // ===========================================================================
 // 4. 五大主题生态园区地标
 // ===========================================================================
-function buildSavannaZone(parent, animatedProps) {
-  const g = new THREE.Group();
-  parent.add(g);
+const oak = '#ac6740',
+  honey = '#efb674',
+  bark = '#714133';
+const tau = Math.PI * 2;
+const point = (x, z, r, a) => [x + r * Math.cos(a), z + r * Math.sin(a)];
 
-  // 草原水坑（河马泡澡池）
-  const pond = new THREE.Mesh(
-    new THREE.CylinderGeometry(5.6, 5.2, 0.16, 20),
-    new THREE.MeshStandardMaterial({ color: '#5fb6c4', roughness: 0.2, transparent: true, opacity: 0.88 })
-  );
-  pond.position.set(52.5, 0.02, 5.5);
-  pond.receiveShadow = true;
-  g.add(pond);
-  animatedProps.waterMeshes.push(pond);
-
-  // 狐獴瞭望小土包
-  const mound = new THREE.Mesh(
-    new THREE.ConeGeometry(2.2, 0.75, 9),
-    new THREE.MeshStandardMaterial({ color: '#c89b5e', roughness: 0.95, flatShading: true })
-  );
-  mound.position.set(43.0, 0.28, 2.5);
-  mound.receiveShadow = true;
-  g.add(mound);
-
-  // 金合欢伞状树（长颈鹿低头吃树叶的地方）
-  [
-    [42.2, -10.2, 1.25],
-    [59.5, -6.5, 1.15],
-    [55.0, 12.0, 1.05],
-    [39.0, -13.0, 0.95],
-  ].forEach(([ax, az, sc]) => {
-    const acacia = createAcaciaTree(sc);
-    acacia.position.set(ax, getTerrainHeight(ax, az), az);
-    g.add(acacia);
-  });
-
-  // 标志性草原圆石堆
-  const rockMat = new THREE.MeshStandardMaterial({ color: '#b79873', roughness: 0.95, flatShading: true });
-  [
-    [47.5, 13.5, 1.8],
-    [49.5, 14.0, 1.2],
-    [56.5, 6.8, 0.9],
-  ].forEach(([rx, rz, rs]) => {
-    const r = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 0), rockMat);
-    r.scale.set(1.2, 0.7, 1.0);
-    r.position.set(rx, getTerrainHeight(rx, rz) + rs * 0.3, rz);
-    r.castShadow = true;
-    r.receiveShadow = true;
-    g.add(r);
-  });
-}
-
-function createAcaciaTree(scale = 1) {
-  const g = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#7a5838', roughness: 0.92, flatShading: true });
-  const leafMat = new THREE.MeshStandardMaterial({ color: '#9ab958', roughness: 0.85, flatShading: true });
-
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 4.4, 7), trunkMat);
-  trunk.position.y = 2.2;
-  trunk.rotation.z = 0.08;
-  trunk.castShadow = true;
-  g.add(trunk);
-
-  const canopy = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 1.8, 0.85, 9), leafMat);
-  canopy.position.set(0.25, 4.4, 0);
-  canopy.castShadow = true;
-  g.add(canopy);
-
-  const canopy2 = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.2, 0.65, 8), leafMat);
-  canopy2.position.set(-1.3, 3.9, 0.8);
-  g.add(canopy2);
-
-  g.scale.setScalar(scale);
-  return g;
-}
-
-function buildPandaValleyZone(parent, nightLampBulbs, animatedProps) {
-  const g = new THREE.Group();
-  parent.add(g);
-
-  // 熊猫谷清澈小溪
-  const stream = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.5, 4.2, 0.14, 18),
-    new THREE.MeshStandardMaterial({ color: '#6ec4c7', roughness: 0.22, transparent: true, opacity: 0.85 })
-  );
-  stream.scale.set(1.5, 1, 0.72);
-  stream.position.set(29.5, 0.02, -38.8);
-  g.add(stream);
-  animatedProps.waterMeshes.push(stream);
-
-  // 红色童话拱桥
-  const bridge = new THREE.Group();
-  bridge.position.set(26.5, 0.1, -38.8);
-  bridge.rotation.y = 0.4;
-  const redWood = new THREE.MeshStandardMaterial({ color: '#d95d4b', roughness: 0.75 });
-  const deckMat = new THREE.MeshStandardMaterial({ color: '#c49665', roughness: 0.88 });
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.22, 2.2), deckMat);
-  deck.position.y = 0.45;
-  deck.castShadow = true;
-  bridge.add(deck);
-  [-1.0, 1.0].forEach((z) => {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.14, 0.12), redWood);
-    rail.position.set(0, 1.15, z);
-    bridge.add(rail);
-    [-1.7, 0, 1.7].forEach((x) => {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.8, 0.14), redWood);
-      p.position.set(x, 0.85, z);
-      bridge.add(p);
-    });
-  });
-  g.add(bridge);
-
-  // 挂着暖灯笼的小木亭柱
-  const lanternMat = new THREE.MeshStandardMaterial({
-    color: '#ff6f61',
-    emissive: '#ff8a5b',
-    emissiveIntensity: 0.5,
-    roughness: 0.4,
-  });
-  nightLampBulbs.push(lanternMat);
-  [
-    [22.5, -40.5],
-    [33.8, -44.2],
-  ].forEach(([lx, lz]) => {
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.1, 2.6, 6),
-      new THREE.MeshStandardMaterial({ color: '#7a5233', roughness: 0.9 })
-    );
-    pole.position.set(lx, 1.3, lz);
-    const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), lanternMat);
-    lantern.scale.set(0.95, 1.25, 0.95);
-    lantern.position.set(lx, 2.45, lz);
-    g.add(pole, lantern);
-  });
-
-  // 翠竹丛（用 InstancedMesh 高效布置 95 根饱满竹竿 + 竹叶）
-  const stalkGeo = new THREE.CylinderGeometry(0.1, 0.13, 5.2, 6);
-  const stalkMat = new THREE.MeshStandardMaterial({ color: '#5ea850', roughness: 0.75 });
-  const leafGeo = new THREE.ConeGeometry(0.75, 1.6, 5);
-  const leafMat = new THREE.MeshStandardMaterial({ color: '#7cc666', roughness: 0.8, flatShading: true });
-
-  const bambooSpots = [];
-  const r = seededRandom(8848);
-  for (let i = 0; i < 85; i++) {
-    const ang = r() * Math.PI * 2;
-    const dist = 7.8 + r() * 11.5;
-    const bx = 28 + Math.cos(ang) * dist;
-    const bz = -45 + Math.sin(ang) * dist;
-    // 避开南侧入口
-    if (bz > -35 && Math.abs(bx - 25) < 5) continue;
-    bambooSpots.push([bx, bz, 0.75 + r() * 0.65, (r() - 0.5) * 0.14]);
-  }
-  const stalks = new THREE.InstancedMesh(stalkGeo, stalkMat, bambooSpots.length);
-  const leaves = new THREE.InstancedMesh(leafGeo, leafMat, bambooSpots.length);
-  const dummy = new THREE.Object3D();
-  bambooSpots.forEach(([bx, bz, sc, tilt], idx) => {
-    const by = getTerrainHeight(bx, bz);
-    dummy.position.set(bx, by + 2.4 * sc, bz);
-    dummy.rotation.set(tilt, idx * 0.7, tilt * 0.8);
-    dummy.scale.set(1, sc, 1);
-    dummy.updateMatrix();
-    stalks.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(bx + tilt * 2.2, by + 4.9 * sc, bz);
-    dummy.scale.set(sc, sc, sc);
-    dummy.updateMatrix();
-    leaves.setMatrixAt(idx, dummy.matrix);
-  });
-  stalks.castShadow = true;
-  g.add(stalks, leaves);
-}
-
-function buildOnsenWetlandZone(parent, nightLampBulbs, animatedProps) {
-  const g = new THREE.Group();
-  parent.add(g);
-
-  // 1. 冒热气的露天温泉池（卡皮巴拉泡澡圣地！）
-  const onsenWater = new THREE.Mesh(
-    new THREE.CylinderGeometry(5.2, 5.0, 0.16, 24),
-    new THREE.MeshStandardMaterial({
-      color: '#88dede',
-      emissive: '#3a9b9b',
-      emissiveIntensity: 0.16,
-      roughness: 0.18,
-      transparent: true,
-      opacity: 0.88,
-    })
-  );
-  onsenWater.position.set(-48.2, 0.06, 2.5);
-  g.add(onsenWater);
-  animatedProps.waterMeshes.push(onsenWater);
-
-  // 温泉围池圆石 + 木桶装饰
-  const rockMat = new THREE.MeshStandardMaterial({ color: '#8f9396', roughness: 0.9, flatShading: true });
-  for (let i = 0; i < 22; i++) {
-    const ang = (i / 22) * Math.PI * 2;
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62 + (i % 3) * 0.16, 0), rockMat);
-    rock.scale.set(1.2, 0.65, 1.0);
-    rock.position.set(-48.2 + Math.cos(ang) * 5.2, 0.25, 2.5 + Math.sin(ang) * 5.2);
-    rock.castShadow = true;
-    rock.receiveShadow = true;
-    g.add(rock);
-  }
-
-  // 上升温泉热气球（动态柔和飘散）
-  const puffGeo = new THREE.SphereGeometry(0.45, 7, 7);
-  for (let i = 0; i < 12; i++) {
-    const puffMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      transparent: true,
-      opacity: 0.35,
-      depthWrite: false,
-      roughness: 1,
-    });
-    const puff = new THREE.Mesh(puffGeo, puffMat);
-    const ang = (i / 12) * Math.PI * 2;
-    const rad = 0.8 + (i % 3) * 1.3;
-    puff.userData = {
-      baseX: -48.2 + Math.cos(ang) * rad,
-      baseY: 0.35,
-      speed: 0.22 + (i % 4) * 0.05,
-      phase: i * 0.17,
-    };
-    puff.position.set(puff.userData.baseX, puff.userData.baseY, 2.5 + Math.sin(ang) * rad);
-    g.add(puff);
-    animatedProps.steamPuffs.push(puff);
-  }
-
-  // 2. 湿地天鹅湖 & 小黄鸭/海獭水塘 & 锦鲤池
-  const lakeMat = new THREE.MeshStandardMaterial({
-    color: '#6ec9d6',
-    roughness: 0.2,
-    transparent: true,
-    opacity: 0.86,
-  });
-  const duckLake = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 6.8, 0.14, 24), lakeMat);
-  duckLake.scale.set(1.25, 1, 0.82);
-  duckLake.position.set(-48.5, 0.0, 10.6);
-  g.add(duckLake);
-  animatedProps.waterMeshes.push(duckLake);
-
-  const swanLake = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.4, 0.14, 24), lakeMat);
-  swanLake.scale.set(1.3, 1, 0.8);
-  swanLake.position.set(-48.5, 0.0, -6.8);
-  g.add(swanLake);
-  animatedProps.waterMeshes.push(swanLake);
-
-  const koiPond = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.2, 0.14, 18), lakeMat);
-  koiPond.position.set(-39.8, 0.0, 4.8);
-  g.add(koiPond);
-  animatedProps.waterMeshes.push(koiPond);
-
-  // 荷叶与粉莲花
-  const padGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.04, 10, 1, false, 0.3, Math.PI * 1.82);
-  const padMat = new THREE.MeshStandardMaterial({ color: '#58a85c', roughness: 0.8 });
-  const lotusMat = new THREE.MeshStandardMaterial({ color: '#ffacc7', roughness: 0.6 });
-  [
-    [-46.2, 11.8], [-53.0, 9.2], [-44.5, -5.8], [-54.8, -5.2], [-38.5, 5.9],
-  ].forEach(([lx, lz], i) => {
-    const pad = new THREE.Mesh(padGeo, padMat);
-    pad.position.set(lx, 0.08, lz);
-    pad.rotation.y = i * 1.2;
-    g.add(pad);
-    if (i % 2 === 0) {
-      const lotus = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.25, 6), lotusMat);
-      lotus.position.set(lx, 0.18, lz);
-      lotus.rotation.x = Math.PI;
-      g.add(lotus);
+function grove(parent, x, z, spread, seed, tint) {
+  const rand = seededRandom(seed);
+  for (let i = 0; i < 56; i++) {
+    const [px, pz] = point(x, z, spread * (0.84 + rand() * 0.21), (i * tau) / 56);
+    const y = getTerrainHeight(px, pz);
+    const s = 0.48 + rand() * 0.78;
+    const crown = s * (0.42 + rand() * 0.5);
+    oval(parent, tint[i % tint.length], px, y + 0.16, pz, s, crown, s * 0.83);
+    reserve(px, pz, s * 0.8, 1);
+    for (let k = 0; k < 4; k++) {
+      const a = i + k * 1.4;
+      oval(
+        parent,
+        ['#ffe4a2', '#fff6dd', '#ffa58d', '#f6aac9'][k],
+        px + 0.42 * s * Math.sin(a),
+        y + 0.17 + crown * 0.861,
+        pz + 0.44 * s * Math.cos(a),
+        0.105
+      );
     }
-  });
-
-  // 日式石灯笼（温泉氛围拉满）
-  [
-    [-42.2, 2.2],
-    [-53.8, 4.0],
-  ].forEach(([sx, sz]) => {
-    const stoneLamp = new THREE.Group();
-    stoneLamp.position.set(sx, 0, sz);
-    const sMat = new THREE.MeshStandardMaterial({ color: '#a8aaa6', roughness: 0.92, flatShading: true });
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.15, 6), sMat);
-    base.position.y = 0.58;
-    const glowMat = new THREE.MeshStandardMaterial({
-      color: '#ffefbd',
-      emissive: '#ffaa44',
-      emissiveIntensity: 0.45,
-    });
-    nightLampBulbs.push(glowMat);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.38), glowMat);
-    box.position.y = 1.32;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.36, 6), sMat);
-    roof.position.y = 1.66;
-    stoneLamp.add(base, box, roof);
-    g.add(stoneLamp);
-  });
+  }
 }
 
-function buildPolarBayZone(parent, animatedProps) {
-  const g = new THREE.Group();
-  parent.add(g);
+// Keep low planting outside walking clearings. A single vertex-colour batch per habitat.
+function plantUnderstory(parent, hub, index) {
+  const g = group(parent);
+  const rand = seededRandom(992 + index);
+  const sand = index === 0,
+    ice = index === 3;
+  const leaves = sand ? ['#aa983b', '#d89931', '#a9a635'] : ['#3c8a61', '#5cac53', '#8bc653'];
+  const petals = ['#ff7593', '#ffc238', '#fef8de', '#ca95fa'];
+  for (let i = 0; i < 80; i++) {
+    const a = tau * rand(),
+      d = 7 + rand() * 7.1;
+    const [x, z] = point(hub.x, hub.z, d, a);
+    if (
+      basinDepth(x, z) ||
+      Object.values(pools).some(
+        (p) => Math.hypot((x - p[0]) / (p[2] + 0.66), (z - p[1]) / (p[3] + 0.66)) < 1
+      )
+    )
+      continue;
+    if (ice) {
+      if (d < 10 || z > -41) continue;
+      oval(g, '#effbff', x, 0.08, z, 0.71, 0.33, 0.6);
+      oval(g, '#a0defc', x + 0.37, 0.24, z, 0.17, 0.56, 0.22).rotation.z = -0.36;
+      oval(g, '#72cbee', x, 0.31, z, 0.191, 0.699, 0.21);
+      continue;
+    }
+    if (d < 11) {
+      // Low, flat flecks are safe even in a walking lane.
+      for (let k = -1; k <= 1; k++)
+        oval(g, sand ? '#e3a852' : '#8bc15b', x + k * 0.19, 0.006, z + 0.06 * k, 0.089, 0.016, 0.045);
+      continue;
+    }
+    if (index === 4 && z > 52 && Math.abs(x) < 6) continue;
+    for (let k = -2; k <= 2; k++) {
+      const leaf = oval(
+        g,
+        leaves[(k + 3) % 3],
+        x + k * 0.12,
+        0.174,
+        z + Math.cos(k * 2) * 0.099,
+        0.099,
+        0.29,
+        0.094
+      );
+      leaf.rotation.z = -k * 0.59;
+    }
+    if (i % 2 === 0) {
+      const col = petals[(i / 2) % 4];
+      for (let k = 0; k < 5; k++) {
+        const [px, pz] = point(x, z, 0.122, (k * tau) / 5);
+        oval(g, col, px, 0.36, pz, 0.102, 0.078, 0.109);
+      }
+      oval(g, '#ffbe2d', x, 0.419, z, 0.084);
+    }
+  }
+  bake(g);
+}
 
-  // 极地冰海湾
-  const iceLagoon = new THREE.Mesh(
-    new THREE.CylinderGeometry(7.2, 6.8, 0.14, 24),
-    new THREE.MeshStandardMaterial({ color: '#78cbe6', roughness: 0.15, transparent: true, opacity: 0.85 })
-  );
-  iceLagoon.position.set(-29.0, 0.0, -49.5);
-  g.add(iceLagoon);
-  animatedProps.waterMeshes.push(iceLagoon);
-
-  // 晶莹蓝色冰山群
-  const iceMat = new THREE.MeshStandardMaterial({
-    color: '#c7ecfa',
-    roughness: 0.18,
-    metalness: 0.08,
-    flatShading: true,
+function reeds(g, x, z, k) {
+  for (let j = -2; j <= 2; j++) {
+    const h = 0.44 + 0.29 * Math.cos(k + j) * 0.6;
+    oval(
+      g,
+      j % 2 ? '#91bb59' : '#659952',
+      x + j * 0.12,
+      h * 0.52,
+      z + j * 0.04,
+      0.068,
+      h * 0.65,
+      0.082
+    ).rotation.z = -j * 0.27;
+    if (j % 2) {
+      rod(g, '#97ac51', [x + j * 0.14, 0, z], [x + j * 0.19, 0.4 + h, z], 0.021);
+      oval(g, '#a06939', x + j * 0.19, 0.39 + h, z, 0.056, 0.15, 0.056);
+    }
+  }
+}
+function pond(g, props, key) {
+  const [x, z, rx, rz] = pools[key];
+  const ice = key === 'ice',
+    bath = key === 'bath';
+  const geo = new THREE.CircleGeometry(1, 96);
+  geo.rotateX(-Math.PI / 2);
+  const m = new THREE.MeshStandardMaterial({
+    color: ice ? '#2087cd' : bath ? '#7de1d2' : '#48c6cb',
+    roughness: 0.32,
     transparent: true,
-    opacity: 0.92,
+    opacity: key === 'koi' ? 0.4 : 0.64,
+    depthWrite: false,
   });
-  [
-    [-39.5, -52.5, 4.2, 5.4],
-    [-21.5, -52.0, 3.6, 4.6],
-    [-33.0, -56.2, 4.8, 6.2],
-  ].forEach(([ix, iz, rad, h]) => {
-    const berg = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 6), iceMat);
-    berg.position.set(ix, getTerrainHeight(ix, iz) + h * 0.42, iz);
-    berg.castShadow = true;
-    g.add(berg);
-  });
+  const water = form(g, geo, m, x, waterY, z, rx * 1.06, 1, rz * 1.06);
+  water.castShadow = false;
+  water.renderOrder = 1;
+  const rock = ice
+    ? ['#fffaff', '#d7f5ff', '#b1e4fa']
+    : bath
+      ? ['#95827b', '#bfab99', '#e2c8a9']
+      : ['#cda379', '#efcb9e', '#e3b689', '#ffdfac'];
+  const n = Math.ceil((Math.PI * (rx + rz)) / (bath ? 0.67 : 0.54));
+  const rand = seededRandom(n * 733);
+  for (let i = 0; i < n; i++) {
+    const a = (tau * i) / n;
+    const px = x + Math.cos(a) * rx * 1.03,
+      pz = z + Math.sin(a) * rz * 1.03;
+    if (ice && pz < z && Math.abs(px - x) < 1.31) continue;
+    const s = (0.34 + rand() * 0.15) * (bath ? 1.3 : 1);
+    oval(g, rock[i % rock.length], px, -0.025, pz, s, s * (bath ? 0.88 : 0.48), s * 0.79).rotation.y =
+      -a + 1.4;
+    if (!ice && i % 7 === 2) {
+      const u = x + Math.cos(a) * (rx + 0.54),
+        v = z + Math.sin(a) * (rz + 0.54);
+      if (Math.hypot(u - 29.8, v + 39.2) > 1.3) {
+        reeds(g, u, v, i);
+        reserve(u, v, 0.44, 0.88);
+      }
+    }
+    const f = 0.44 + rand() * 0.32;
+    oval(
+      g,
+      ice ? '#adfaff' : '#ffd894',
+      x + Math.cos(a) * rx * f,
+      -1.1,
+      z + Math.sin(a) * rz * f,
+      0.24,
+      0.12,
+      0.17
+    );
+  }
+  for (let j = 0; j < 5; j++) {
+    const a = (tau * j) / 5;
+    const ripple = form(
+      g,
+      new THREE.RingGeometry(0.96, 1, 40, 1, 0, 4.9).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xf4ffff, transparent: true, depthWrite: false }),
+      x + Math.sin(a) * rx * 0.63,
+      waterY + 0.014,
+      z + Math.cos(a) * rz * 0.63
+    );
+    ripple.castShadow = false;
+    ripple.renderOrder = 2;
+    props.ripples.push(ripple);
+  }
+}
+function mist(g, props, x, z, n, width) {
+  for (let i = 0; i < n; i++) {
+    const baseX = x + width * Math.cos(i * 4.3);
+    const puff = form(
+      g,
+      new THREE.SphereGeometry(0.59, 12, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0xfffdf5,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+      baseX,
+      0.1,
+      z + Math.sin(i * 1.3)
+    );
+    puff.userData = { speed: 0.17 + i * 0.004, phase: i / n, baseX, baseY: 0.1 };
+    puff.castShadow = false;
+    props.steamPuffs.push(puff);
+  }
+}
 
-  // 企鹅专属蓝色滑冰梯！
-  const slideGroup = new THREE.Group();
-  slideGroup.position.set(-32.5, 0, -45.0);
-  slideGroup.rotation.y = 1.2;
-  const slideRamp = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.25, 4.8), iceMat);
-  slideRamp.position.set(0, 1.05, 0);
-  slideRamp.rotation.x = 0.42;
-  slideRamp.castShadow = true;
-  slideRamp.receiveShadow = true;
-  const slideBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.9, 1.5), iceMat);
-  slideBase.position.set(0, 0.95, -2.0);
-  slideGroup.add(slideRamp, slideBase);
-  g.add(slideGroup);
+function buildSavannaZone(parent, props) {
+  const g = group(parent);
+  pond(g, props, 'oasis');
+  const [mx, mz, r, h] = lookout;
+  reserve(mx, mz, r, h);
+  oval(g, '#c87846', mx, 0.04, mz, r, 0.77, r * 0.92);
+  rod(g, '#ec995b', [mx, 0.52, mz], [mx, h, mz], 1.24);
+  for (let i = 0; i < 13; i++) {
+    const [x, z] = point(mx, mz, 1.27, (tau * i) / 13);
+    oval(g, i % 3 ? '#dc854c' : '#ffb46e', x, 0.36, z, 0.44, 0.4, 0.42);
+  }
+  for (const [x, z, s] of [
+    [36, -4, 1.05],
+    [49, -8, 1.12],
+    [60, 5, 0.94],
+    [55, 14, 0.61],
+    [39, -10, 0.72],
+    [34, 2, 0.66],
+  ]) {
+    const tree = group(g, x, 0, z);
+    tree.scale.setScalar(s);
+    reserve(x, z, 0.74, 5);
+    curve(
+      tree,
+      bark,
+      [
+        [0, 0, 0],
+        [0.22, 1.6, 0],
+        [0, 2.65, 0],
+        [0.18, 4, 0],
+      ],
+      0.23
+    );
+    for (let j = 0; j < 6; j++) {
+      const [u, v] = point(0, 0, 1.96, (j * tau) / 6);
+      const y = 3.62 + 0.33 * Math.cos(j * 2);
+      curve(
+        tree,
+        oak,
+        [
+          [0, 2.05, 0],
+          [u * 0.59, 2.68, v * 0.59],
+          [u, y, v],
+        ],
+        0.115
+      );
+      oval(tree, j % 2 ? '#759d40' : '#88ac42', u, y, v, 1.66, 0.61, 1.48);
+      oval(tree, '#abc650', u + 0.23, y + 0.34, v, 1.28, 0.49, 1.06);
+    }
+    oval(tree, '#a1c34c', 0, 4.33, 0, 2.34, 0.83, 2.25);
+    oval(tree, '#bfd75a', 0.62, 4.84, -0.12, 1.3, 0.43, 1.32);
+    bake(tree);
+  }
+  for (const [x, z, s] of [
+    [45, -12, 2],
+    [52, -11, 2.75],
+    [39, 14, 1.27],
+    [61, -4, 2.16],
+  ]) {
+    reserve(x, z, s * 1.34, s * 1.72);
+    for (let i = 0; i < 4; i++) {
+      const size = s * (1.39 - i * 0.19);
+      oval(
+        g,
+        ['#ba593b', '#d97846', '#ea9056', '#ffb86d'][i],
+        x + 0.22 * i,
+        0.24 + s * 0.39 * i,
+        z,
+        size,
+        s * 0.53,
+        size * 0.72
+      );
+    }
+  }
+  for (let j = 0; j < 38; j++) {
+    const [x, z] = point(48, 2, 13.1 + Math.sin(j * 8) * 1.8, j * 2.4);
+    if (Math.cos(j * 2.4) < -0.5 && z > 4 && z < 13) continue;
+    if (Math.hypot(x - 57, z + 7) < 4.2) continue;
+    reeds(g, x, z, j);
+    reserve(x, z, 0.46, 0.85);
+    oval(g, '#e89d53', x + 0.34, 0.13, z, 0.42, 0.22, 0.3);
+  }
+  bake(g);
+}
 
-  // 极地专属梦幻极光着色器（夜晚自动浮现！）
+function buildPandaValleyZone(parent, lights, props) {
+  const g = group(parent);
+  pond(g, props, 'stream');
+  grove(g, 28, -45, 14, 72, ['#4f995a', '#83c657', '#589e75']);
+  for (let i = 0; i < 8; i++)
+    oval(
+      g,
+      i % 2 ? '#948f82' : '#ccc4ac',
+      23 + i * 1.18,
+      0.015,
+      -36.3 + Math.sin(i) * 0.37,
+      0.56,
+      0.18,
+      0.46
+    );
+  const rand = seededRandom(793);
+  for (let j = 0; j < 19; j++) {
+    const a = 2.48 + j * 0.252;
+    const [x, z] = point(28, -45, 12.6 + rand(), a);
+    reserve(x, z, 1.18, 6);
+    for (let k = -1; k <= 1; k++) {
+      const px = x + k * 0.62,
+        h = 2.9 + rand() * 3.7;
+      rod(g, k ? '#659646' : '#8dad48', [px, 0, z], [px, h, z], 0.124);
+      for (let i = 1; i < h / 0.72; i++) oval(g, '#b9cf66', px, i * 0.72, z, 0.14, 0.057, 0.14);
+      for (let i = 0; i < 10; i++) {
+        const t = i * 2.4;
+        const leaf = oval(
+          g,
+          ['#48985a', '#82bd4e', '#99d15e'][i % 3],
+          px + 0.44 * Math.cos(t),
+          h - i * 0.19,
+          z + 0.48 * Math.sin(t),
+          0.76,
+          0.196,
+          0.244
+        );
+        leaf.rotation.set(0, -t, 0.46 * Math.sin(t));
+      }
+    }
+  }
+  mist(g, props, 28, -53, 7, 9);
+  // Tea pavilion, red posts and layered swept eaves.
+  const x = 29,
+    z = -54;
+  reserve(x, z, 3.3, 5);
+  rod(g, oak, [x, 0, z], [x, 0.4, z], 2.8);
+  for (let j = 0; j < 6; j++) {
+    const [u, v] = point(x, z, 2.22, (tau * j) / 6);
+    rod(g, '#b54330', [u, 0.32, v], [u, 3.14, v], 0.15);
+    oval(g, '#ffc155', u, 2.64, v + 0.22, 0.23, 0.38, 0.23);
+    const [a, b] = point(x, z, 3.62, (tau * j) / 6);
+    curve(
+      g,
+      '#23575e',
+      [
+        [x, 4.53, z],
+        [u, 3.48, v],
+        [a, 3.52, b],
+      ],
+      0.12
+    );
+  }
+  for (let i = 0; i < 6; i++)
+    oval(g, i % 2 ? '#235761' : '#3e8284', x, 3 + i * 0.26, z, 3.5 - i * 0.53, 0.32, 3.5 - i * 0.53);
+  oval(g, '#ffd76c', x, 4.71, z, 0.22);
+  for (const u of [20, 23.5]) rod(g, oak, [u, 0, -42], [u, 3.1, -42], 0.16);
+  rod(g, honey, [19.45, 3, -42], [24, 3, -42], 0.19);
+  reserve(21.6, -42, 2, 3);
+  for (const u of [21, 22.5]) rod(g, bark, [u, 3, -42], [u, 0.68, -42], 0.04);
+  for (let i = -1; i <= 1; i++)
+    rod(g, honey, [20.8, 0.65, -42 + i * 0.24], [22.7, 0.65, -42 + i * 0.24], 0.14);
+  for (let i = 0; i < 5; i++) rod(g, oak, [20, i * 0.48 + 0.36, -42], [18.4, i * 0.48 + 0.36, -42], 0.13);
+  rod(g, bark, [18.4, 0, -42], [18.4, 2.6, -42], 0.15);
+  bake(g);
+}
+
+function buildOnsenWetlandZone(parent, lights, props) {
+  const g = group(parent);
+  for (const key of ['bath', 'lake', 'lagoon', 'koi']) pond(g, props, key);
+  grove(g, -48, 2, 15.3, 23, ['#76b252', '#71af7c', '#c0ce66']);
+  mist(g, props, -48, 0.42, 9, 3.1);
+  rod(g, '#638550', [-51.7, 0, -0.62], [-51.7, 2.04, -0.62], 0.18);
+  rod(g, '#b8c46b', [-51.9, 2, -1], [-50.3, 1.7, 0.9], 0.19);
+  curve(
+    g,
+    '#b2f4ee',
+    [
+      [-50.3, 1.7, 0.9],
+      [-50, 1.36, 1.31],
+      [-49.83, -0.08, 1.55],
+    ],
+    0.09
+  );
+  for (let i = 0; i < 7; i++) {
+    const a = (tau * i) / 7;
+    const x = -48.1 + 3.37 * Math.cos(a),
+      z = 2.45 + 2.88 * Math.sin(a);
+    const citrus = group(g, x, 0, z);
+    oval(citrus, '#ff902a', 0, 0.009, 0, 0.18, 0.16, 0.18);
+    oval(citrus, '#639447', 0.06, 0.17, 0, 0.105, 0.042, 0.056);
+    bake(citrus);
+    props.floaters.push(citrus);
+  }
+  for (const key of ['lake', 'lagoon', 'koi']) {
+    const [cx, cz, rx, rz] = pools[key];
+    for (let j = 0; j < 5; j++) {
+      const a = 3.7 + j * 0.33;
+      const x = cx + rx * 0.8 * Math.cos(a),
+        z = cz + rz * 0.83 * Math.sin(a);
+      oval(g, '#73b961', x, waterY + 0.015, z, 0.33, 0.045, 0.31);
+      if (j % 2)
+        for (let k = 0; k < 6; k++)
+          oval(
+            g,
+            k % 2 ? '#ff85ae' : '#ffc5dc',
+            x + 0.1 * Math.cos(k),
+            0.045,
+            z + 0.1 * Math.sin(k),
+            0.083,
+            0.13,
+            0.085
+          );
+    }
+  }
+  // Arch over the narrow west end of the swan lake.
+  const deck = (i) => [-55.9, 0.22 + 1.06 * Math.cos((i * Math.PI) / 20), -6.6 + i * 0.4];
+  for (let i = -10; i <= 10; i++) {
+    const [x, y, z] = deck(i);
+    rod(g, i % 2 ? oak : honey, [x - 0.93, y, z], [x + 0.93, y, z], 0.225);
+    if (i % 4 === 0) for (const s of [-0.84, 0.84]) rod(g, bark, [x + s, y, z], [x + s, y + 1, z], 0.09);
+  }
+  for (const s of [-0.84, 0.84])
+    curve(
+      g,
+      '#b04c35',
+      [-10, -6, 0, 6, 10].map((i) => {
+        const [x, y, z] = deck(i);
+        return [x + s, y + 1, z];
+      }),
+      0.104
+    );
+  for (const [x, z] of [
+    [-58, 2],
+    [-57.8, 6.5],
+    [-45, -9],
+    [-38, -3],
+    [-37, 10],
+  ]) {
+    reserve(x, z, 0.62, 4.6);
+    curve(
+      g,
+      oak,
+      [
+        [x, 0, z],
+        [x + 0.36, 2.1, z],
+        [x, 3.6, z],
+      ],
+      0.24
+    );
+    for (let i = 0; i < 7; i++) {
+      const [px, pz] = point(x, z, 1.2, i * 2.4);
+      oval(g, i % 2 ? '#a0cc69' : '#77b875', px, 3.7 + 0.57 * Math.sin(i), pz, 1.23, 1.24, 1.16);
+      oval(g, '#ffad43', px, 3.25, pz + 1.08, 0.17);
+    }
+  }
+  bake(g);
+}
+
+function buildPolarBayZone(parent, props) {
+  const g = group(parent);
+  pond(g, props, 'ice');
+  for (let i = 0; i < 16; i++) {
+    const [x, z] = point(-30, -45, 13.6, 2.67 + i * 0.27);
+    const h = 2.35 + Math.sin(i * 4) * 1.5 + Math.sin(i) * 0.84;
+    reserve(x, z, 1.76, h * 1.66);
+    const ice = oval(g, '#82c9f4', x, h * 0.42, z, 2.25, h, 1.98);
+    ice.rotation.z = Math.cos(i) * 0.23;
+    oval(g, '#8bd6fa', x - 0.43, h * 0.78, z, 1.9, h * 0.74, 1.7);
+    oval(g, '#f1fcff', x - 0.46, h * 1.28, z, 1.58, h * 0.34, 1.43);
+  }
+  // The mesh and penguin sample exactly the same longitudinal profile.
+  const vertices = [],
+    indices = [],
+    colors = [];
+  const sections = 96;
+  for (let i = 0; i <= sections; i++) {
+    const [x, y, z] = slidePoint(i / sections);
+    for (const [dx, dy] of [
+      [-1.02, -1.1 - y],
+      [-1.02, 0],
+      [1.02, 0],
+      [1.02, -1.1 - y],
+    ]) {
+      vertices.push(x + dx, y + dy, z);
+      colors.push(...new THREE.Color(dy === 0 ? '#bef1ff' : '#569ddf').toArray());
+    }
+    if (i)
+      for (let j = 0; j < 3; j++) {
+        const k = (i - 1) * 4 + j;
+        indices.push(k, k + 4, k + 1, k + 1, k + 4, k + 5);
+      }
+    if (i % 8 === 0) reserve(x, z, 1.14, y + 0.2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  form(g, geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36 }), 0, 0, 0);
+  for (const s of [-1, 1]) {
+    curve(
+      g,
+      '#f1fbff',
+      Array.from({ length: 25 }, (_, i) => {
+        const [x, y, z] = slidePoint(i / 24);
+        return [x + s * 0.94, y + 0.07, z];
+      }),
+      0.145,
+      48
+    );
+  }
+  oval(g, '#8edaf7', -31, 1.18, -53, 1.83, 1.41, 1.64);
+  rod(g, '#eafdff', [-31, 2.32, -53.45], [-31, slideStart[1], -53.45], 1.45);
+  for (const s of [-1, 1]) {
+    rod(g, '#de9656', [-31 + s, 2.6, -52.6], [-31 + s, 3.86, -52.6], 0.043);
+    oval(g, '#ff695c', -30.72 + s, 3.66, -52.6, 0.32, 0.16, 0.044);
+    const floe = oval(g, '#d2f3ff', -31 + s * 1.51, 0.02, -42.35, 0.62, 0.14, 0.47);
+    floe.userData.floating = true;
+    props.floaters.push(floe);
+  }
+  const x = -21,
+    z = -42;
+  reserve(x, z, 2.28, 2.4);
+  oval(g, '#d0edff', x, 0, z, 2.06, 2.15, 2.06);
+  for (let i = 0; i < 5; i++) {
+    const y = 0.2 + i * 0.42,
+      r = 2.07 * Math.sqrt(1 - (y / 2.22) ** 2);
+    const count = Math.round(r * 6);
+    for (let j = 0; j < count; j++) {
+      const a = (tau * (j + i * 0.5)) / count;
+      if (Math.sin(a) > 0.89 && y < 1.22) continue;
+      oval(
+        g,
+        j % 2 ? '#f5feff' : '#e4f8ff',
+        x + Math.cos(a) * r,
+        y,
+        z + Math.sin(a) * r,
+        0.29,
+        0.32,
+        0.65
+      ).rotation.y = -a;
+    }
+  }
+  oval(g, '#faffff', x, 2.06, z, 1.17, 0.33, 1.17);
+  oval(g, '#355b81', x, 0.14, z + 2.27, 0.68, 1.14, 0.39);
+  for (let i = 0; i <= 8; i++)
+    oval(
+      g,
+      '#f4fdff',
+      x + 0.79 * Math.cos((i * Math.PI) / 8),
+      0.1 + 1.24 * Math.sin((i * Math.PI) / 8),
+      z + 2.36,
+      0.29,
+      0.36,
+      0.42
+    );
+  bake(g);
   const auroraGeo = new THREE.PlaneGeometry(54, 15, 36, 6);
   const auroraMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -1368,113 +1599,140 @@ function buildPolarBayZone(parent, animatedProps) {
   aurora.position.set(-31, 14.5, -59);
   aurora.rotation.y = 0.32;
   g.add(aurora);
-  animatedProps.auroraMesh = aurora;
+  props.auroraMesh = aurora;
 }
 
-function buildFairyForestZone(parent, animatedProps) {
-  const g = new THREE.Group();
-  parent.add(g);
-
-  // 可爱童话蘑菇小屋（2 座）
-  [
-    [-11.5, 48.0, 1.15, '#f26a6a'],
-    [11.0, 44.5, 0.88, '#b388eb'],
-  ].forEach(([mx, mz, sc, capCol]) => {
-    const mush = new THREE.Group();
-    mush.position.set(mx, getTerrainHeight(mx, mz), mz);
-    const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.95, 1.15, 1.65, 10),
-      new THREE.MeshStandardMaterial({ color: '#fff5e1', roughness: 0.9 })
-    );
-    stem.position.y = 0.82;
-    stem.castShadow = true;
-    const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(1.75, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      new THREE.MeshStandardMaterial({ color: capCol, roughness: 0.78, flatShading: true })
-    );
-    cap.position.y = 1.45;
-    cap.castShadow = true;
-    const door = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.9, 0.15),
-      new THREE.MeshStandardMaterial({ color: '#9c6844', roughness: 0.85 })
-    );
-    door.position.set(0, 0.45, 1.05);
-    mush.add(stem, cap, door);
-
-    // 蘑菇伞盖白斑点
-    const dotMat = new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.8 });
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), dotMat);
-      dot.position.set(Math.cos(ang) * 1.25, 2.25 + (i % 2) * 0.25, Math.sin(ang) * 1.25);
-      mush.add(dot);
+function buildFairyForestZone(parent, props) {
+  const g = group(parent);
+  grove(g, 0, 49, 13.53, 481, ['#709f67', '#95c256', '#57ab75']);
+  for (const [x, z, s] of [
+    [-9, 41, 1],
+    [7, 40, 0.84],
+    [-2, 39, 0.6],
+  ]) {
+    reserve(x, z, 2.3 * s, 4.6 * s);
+    const house = group(g, x, 0, z);
+    house.scale.setScalar(s);
+    oval(house, '#ffe7b0', 0, 0.95, 0, 1.77, 1.97, 1.65);
+    oval(house, '#fff0c9', 0, 2.29, 0, 2.38, 0.52, 2.34);
+    oval(house, x === 7 ? '#eb7398' : '#e65749', 0, 2.67, 0, 2.47, 1.6, 2.47);
+    for (let j = 0; j < 11; j++) {
+      const a = j * 2.4,
+        b = 0.39 + j * 0.095;
+      oval(
+        house,
+        '#fff6d4',
+        2.42 * Math.sin(b) * Math.cos(a),
+        2.67 + 1.53 * Math.cos(b),
+        2.42 * Math.sin(b) * Math.sin(a),
+        0.255,
+        0.174,
+        0.255
+      );
     }
-    mush.scale.setScalar(sc);
-    g.add(mush);
-  });
-
-  // 松鼠树桩 & 猫头鹰栖木大树（精准对接动物坐标！）
-  const stump = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.65, 0.85, 1.35, 9),
-    new THREE.MeshStandardMaterial({ color: '#8a5d3b', roughness: 0.92, flatShading: true })
+    oval(house, oak, 0, 0.56, 1.45, 0.61, 1.06, 0.27);
+    oval(house, '#ffcc53', 0.3, 0.65, 1.71, 0.09);
+    for (const u of [-1, 1]) {
+      oval(house, bark, u, 1.37, 1.22, 0.425, 0.425, 0.18);
+      oval(house, '#ffd365', u, 1.37, 1.28, 0.34, 0.34, 0.18);
+      rod(house, honey, [u, 1, 1.46], [u, 1.74, 1.46], 0.04);
+      rod(house, honey, [u - 0.34, 1.37, 1.46], [u + 0.34, 1.37, 1.46], 0.04);
+    }
+    bake(house);
+  }
+  for (const [x, z] of [
+    [-12, 46],
+    [-11, 56],
+    [11, 43],
+    [12, 54],
+    [0, 37],
+    [-4, 41],
+  ]) {
+    reserve(x, z, 0.74, 5.4);
+    rod(g, bark, [x, 0, z], [x, 4, z], 0.34);
+    for (let i = 0; i < 7; i++) {
+      const [u, v] = point(x, z, 1.06, i * 2.4);
+      oval(g, i % 3 ? '#ffb5c5' : '#ffd3cf', u, 4 + 0.91 * Math.sin(i), v, 1.43, 1.36, 1.48);
+    }
+  }
+  const [ox, oz, oh] = owlPerch;
+  rod(g, oak, [ox, 0, oz], [ox, oh, oz], 0.54);
+  for (let j = 0; j < 9; j++) {
+    const a = (j * tau) / 9;
+    rod(
+      g,
+      j % 2 ? oak : bark,
+      [ox + 0.47 * Math.cos(a), 0, oz + 0.47 * Math.sin(a)],
+      [ox + 0.46 * Math.cos(a), oh - 0.11, oz + 0.46 * Math.sin(a)],
+      0.102
+    );
+  }
+  for (const x of [-6, -3.3]) rod(g, oak, [x, 0, 51.3], [x, 0.62, 51.3], 0.47);
+  reserve(-4.7, 51.3, 2, 0.94);
+  for (let i = -1; i <= 1; i++)
+    rod(g, honey, [-6.52, 0.69, 51.3 + i * 0.28], [-2.9, 0.69, 51.3 + i * 0.28], 0.16);
+  for (let j = 0; j < 13; j++) {
+    const z = 47 + j * 1.1,
+      x = 5 + Math.sin(j * 0.48);
+    oval(g, j % 2 ? '#ead3a3' : '#f1ddbd', x, -0.12, z, 1.03, 0.18, 0.69);
+    if (j >= 3) {
+      rod(g, oak, [x + 1.4, 0, z], [x + 1.4, 0.96, z], 0.1);
+      oval(g, honey, x + 1.4, 0.96, z, 0.13);
+      if (j > 3)
+        rod(g, honey, [x + 1.4, 0.64, z], [6.4 + Math.sin((j - 1) * 0.48), 0.64, z - 1.1], 0.082);
+    }
+  }
+  reserve(6.4, 54, 1.2, 1);
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#81492f';
+  ctx.fillRect(0, 0, 640, 160);
+  ctx.fillStyle = '#fff1c3';
+  ctx.font = 'bold 78px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('✿ 鸟语森林 ✿', 320, 106);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  reserve(-2.1, 56.3, 1.84, 2.5);
+  rod(g, bark, [-2.1, 0, 56.3], [-2.1, 1.98, 56.3], 0.13);
+  oval(g, honey, -2.1, 1.67, 56.3, 2.36, 0.79, 0.26);
+  form(
+    g,
+    new THREE.PlaneGeometry(3.65, 0.91),
+    new THREE.MeshStandardMaterial({ map }),
+    -2.1,
+    1.67,
+    56.57
   );
-  stump.position.set(-9.2, 0.68, 52.5);
-  stump.castShadow = true;
-  stump.receiveShadow = true;
-  g.add(stump);
-
-  const owlTree = createGhibliTree(1.2, '#f9b7c8');
-  owlTree.position.set(11.6, 0, 53.6);
-  const perchBranch = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.18, 2.2, 6),
-    new THREE.MeshStandardMaterial({ color: '#7d5434', roughness: 0.9 })
-  );
-  perchBranch.position.set(-0.9, 2.22, -0.35);
-  perchBranch.rotation.z = Math.PI / 2 - 0.1;
-  owlTree.add(perchBranch);
-  g.add(owlTree);
-
-  // 空中 3 只梦幻彩色热气球
-  const balloonPalettes = [
-    ['#ff9eb5', '#fff2cc'],
-    ['#8ecae6', '#ffd166'],
-    ['#cdb4db', '#ffc8dd'],
-  ];
-  balloonPalettes.forEach(([c1, c2], idx) => {
-    const bGroup = new THREE.Group();
-    const env = new THREE.Mesh(
-      new THREE.SphereGeometry(2.3, 12, 10),
-      new THREE.MeshStandardMaterial({ color: c1, roughness: 0.65, flatShading: true })
-    );
-    env.scale.set(1, 1.22, 1);
-    const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.32, 2.05, 0.85, 12),
-      new THREE.MeshStandardMaterial({ color: c2, roughness: 0.65, flatShading: true })
-    );
-    band.position.y = -0.2;
-    const basket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.8, 0.95),
-      new THREE.MeshStandardMaterial({ color: '#b58250', roughness: 0.9 })
-    );
-    basket.position.y = -3.7;
-    bGroup.add(env, band, basket);
-
-    bGroup.userData = {
-      cx: (idx - 1) * 14,
-      cz: 52 + (idx % 2) * 8,
-      radius: 5.5 + idx * 1.5,
-      by: 17.5 + idx * 2.8,
-      speed: 0.14 + idx * 0.04,
-      phase: idx * 2.1,
-    };
-    g.add(bGroup);
-    animatedProps.balloons.push(bGroup);
-  });
+  for (const [x, z, c] of [
+    [-9, 48, '#ef7785'],
+    [9, 48, '#58bfd6'],
+  ]) {
+    const balloon = group(g, x, 7, z);
+    for (let j = 0; j < 12; j++) {
+      const a = (j * tau) / 12;
+      oval(balloon, j % 2 ? c : '#fff0c8', 0.96 * Math.cos(a), 0, 0.96 * Math.sin(a), 0.86, 2.15, 0.86);
+      if (j % 3 === 0)
+        rod(
+          balloon,
+          oak,
+          [Math.cos(a), -1.7, Math.sin(a)],
+          [0.48 * Math.cos(a), -2.9, 0.48 * Math.sin(a)],
+          0.036
+        );
+    }
+    rod(balloon, oak, [0, -3.42, 0], [0, -2.78, 0], 0.61);
+    rod(balloon, honey, [0, -2.91, 0], [0, -2.73, 0], 0.66);
+    balloon.userData = { cx: x, cz: z, by: 7.45, radius: 0.61, speed: 0.17, phase: x };
+    props.balloons.push(balloon);
+    bake(balloon);
+  }
+  bake(g);
 }
 
-// ===========================================================================
-// 5. 动森/吉卜力绘本级蓬松云朵树冠 + 高性能 InstancedMesh 草木花朵 + 柔云
-// ===========================================================================
+
 function createGhibliTree(scale = 1, canopyColor = '#6fb862') {
   const g = new THREE.Group();
   const isSakura = canopyColor.toLowerCase().includes('f9') || canopyColor.toLowerCase().includes('f8');
@@ -1651,6 +1909,7 @@ function buildInstancedFoliage(parent, rand) {
     // 避开冰雪企鹅湾与大水面
     if (Math.hypot(x + 30, z + 45) < 20) continue;
     if (Math.hypot(x + 48, z - 2) < 12) continue;
+    if(FLAT_HUBS.slice(1).some(h=>Math.hypot(x-h.x,z-h.z)<13.5)) continue;
     grassCoords.push([x, z, 0.6 + rand() * 0.85]);
   }
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCoords.length);
@@ -1695,6 +1954,7 @@ function buildInstancedFoliage(parent, rand) {
       z = Math.sin(a) * d;
       if (Math.hypot(x + 30, z + 45) < 22 || Math.hypot(x - 48, z - 2) < 18) continue;
     }
+    if(basinDepth(x,z) || Math.hypot(x-28,z+45)<12 || Math.hypot(x+48,z-2)<14 || Math.hypot(x,z-49)<10.7) continue;
     flowerCoords.push([x, z]);
   }
   const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCoords.length);
@@ -1747,4 +2007,39 @@ function buildFloatingClouds(parent, animatedProps, rand) {
     parent.add(c);
     animatedProps.clouds.push(c);
   }
+}
+
+// Refine only tiles containing pools. Their outer edges are flat, so no cracks at the joins.
+function makeTerrain() {
+  const vertices = [],
+    indices = [],
+    cache = new Map();
+  function vertex(x, y) {
+    const key = (x + 525) * 1100 + y;
+    if (cache.has(key)) return cache.get(key);
+    const i = vertices.length / 3;
+    vertices.push(x / 5, y / 5, 0);
+    cache.set(key, i);
+    return i;
+  }
+  for (let x = -105; x < 105; x++)
+    for (let y = -105; y < 105; y++) {
+      const d = Object.values(pools).some(
+        ([u, v, w, h]) => Math.abs(x + 0.5 - u) < w + 1.8 && Math.abs(y + 0.5 + v) < h + 1.8
+      )
+        ? 1
+        : 5;
+      for (let i = x * 5; i < x * 5 + 5; i += d)
+        for (let j = y * 5; j < y * 5 + 5; j += d) {
+          const a = vertex(i, j),
+            b = vertex(i + d, j),
+            c = vertex(i + d, j + d),
+            e = vertex(i, j + d);
+          indices.push(a, b, c, a, c, e);
+        }
+    }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.setIndex(indices);
+  return geo;
 }

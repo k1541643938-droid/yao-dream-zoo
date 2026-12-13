@@ -134,6 +134,7 @@ export class CameraController {
   }
 
   setMode(newMode) {
+    this._releaseWild();
     this.mode = newMode;
     this.lerpState = null;
     this.introState = null;
@@ -175,6 +176,7 @@ export class CameraController {
     if (this.mode !== 'orbit') {
       this.setMode('orbit');
     }
+    this._releaseWild();
     this.introState = null;
     this.lerpState = {
       startPos: this.camera.position.clone(),
@@ -278,7 +280,92 @@ export class CameraController {
   /**
    * 聚焦到某一只动物或小园长 Yao 的专属绝佳观赏机位
    */
+  _releaseWild() {
+    if (!this.wildFrame) return;
+    this.wildFrame = null;
+    this.camera.clearViewOffset();
+    this.controls.minDistance = 2;
+  }
+
+  _frameWild(animal) {
+    const r = animal.rig,
+      root = r.root;
+    const scale = root.scale.y,
+      size = r.size.clone().multiplyScalar(scale);
+    const base = r.center
+      .clone()
+      .applyQuaternion(root.quaternion)
+      .multiplyScalar(scale)
+      .add(root.position);
+    const wet = ['hippo', 'capybara', 'sea_otter', 'duckling', 'swan', 'koi'].includes(animal.speciesId);
+    if (wet) base.y += size.y * 0.11;
+    const w = window.innerWidth,
+      h = window.innerHeight;
+    const portrait = w < 960 && h > 500;
+    const available = portrait ? (w > 760 && h < 930 ? 0.212 : 0.291) : 0.52;
+    const distance = Math.max(
+      1.36,
+      size.y / (available * 0.86),
+      size.x / (this.camera.aspect * (portrait ? 0.62 : 0.43)),
+      size.z * (portrait ? 2.14 : 1.41)
+    );
+    const ray = new THREE.Raycaster();
+    ray.camera = this.camera;
+    const world = [];
+    for (const child of root.parent.children) {
+      if (child === root || !(child.userData.wild || child.name === 'park scenery')) continue;
+      child.traverse((obj) => {
+        if (obj.isMesh && obj.material.visible && !obj.material.transparent) world.push(obj);
+      });
+    }
+    const offset = new THREE.Vector3();
+    // Test the head and torso, not only the axis between camera and origin.
+    const targets = [base, base.clone().add(new THREE.Vector3(0, size.y * 0.34, 0))];
+    if (!wet)
+      targets.push(base.clone().add(new THREE.Vector3(0, -size.y * 0.32, 0)));
+    const side = ['peacock', 'owl'].includes(animal.speciesId) ? 0.09 : 0.51;
+    const elevation = animal.variant === 'slider' ? 0.72 : wet ? 0.49 : 0.265;
+    search: for (const up of [elevation, 0.68, 1.03]) {
+      for (const turn of [side, -side, 0, 1.02, -1.02, 1.5, -1.5, Math.PI]) {
+        const a = root.rotation.y + turn;
+        offset
+          .set(Math.sin(a) * Math.cos(up), Math.sin(up), Math.cos(a) * Math.cos(up))
+          .multiplyScalar(distance);
+        const eye = base.clone().add(offset);
+        if (eye.y < getTerrainHeight(eye.x, eye.z) + 0.28) continue;
+        const clear = targets.every((target) => {
+          const dir = target.clone().sub(eye);
+          ray.set(eye, dir.normalize());
+          ray.far = eye.distanceTo(target) - 0.08;
+          return ray.intersectObjects(world, false).length === 0;
+        });
+        if (clear) break search;
+      }
+    }
+    this.controls.minDistance = 0.72;
+    const shiftX = portrait ? 0 : Math.min(193, w * 0.202);
+    this.camera.setViewOffset(
+      w,
+      h,
+      shiftX,
+      h * (portrait ? (w > 760 && h < 930 ? 0.31 : 0.281) : 0.075),
+      w,
+      h
+    );
+    return { camPos: base.clone().add(offset), lookTarget: base };
+  }
+
   focusAnimal(animal) {
+    if (!animal.isVip && !animal.isYao) {
+      this._releaseWild();
+      const { camPos, lookTarget } = this._frameWild(animal);
+      this.flyTo(camPos, lookTarget, 0.93);
+      this.wildFrame = animal;
+      this.frameAspect = this.camera.aspect;
+      this.followPosition = animal.rig.root.position.clone();
+      this.followYaw = animal.rig.root.rotation.y;
+      return;
+    }
     const { camPos, lookTarget } = this._computeAnimalFraming(animal);
     this.flyTo(camPos, lookTarget, 0.92);
   }
@@ -288,6 +375,23 @@ export class CameraController {
   }
 
   update(delta) {
+    if (this.wildFrame && !document.body.classList.contains('card-open')) this._releaseWild();
+    if (this.wildFrame && Math.abs(this.camera.aspect - this.frameAspect) > 0.001)
+      this.focusAnimal(this.wildFrame);
+    if (this.wildFrame) {
+      const root = this.wildFrame.rig.root;
+      const change = root.position.clone().sub(this.followPosition);
+      const yaw = root.rotation.y - this.followYaw;
+      const follow = (eye, target) => {
+        eye.sub(target).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        target.add(change);
+        eye.add(target);
+      };
+      if (this.lerpState) follow(this.lerpState.endPos, this.lerpState.endTarget);
+      else follow(this.camera.position, this.controls.target);
+      this.followPosition.copy(root.position);
+      this.followYaw = root.rotation.y;
+    }
     if (this.mode === 'orbit') {
       if (this.introState) {
         this.introState.elapsed += delta;

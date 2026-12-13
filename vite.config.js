@@ -64,6 +64,8 @@ export default defineConfig(() => {
   return {
     base: './',
     publicDir: false,
+    // Use the equivalent modular entry so Rollup can cache the shader library separately.
+    resolve: { alias: [{ find: /^three$/, replacement: path.resolve('node_modules/three/src/Three.js') }] },
     plugins: [serveAndCopyStaticAssetsPlugin()],
     build: {
       outDir: isGiftSingleFile ? 'dist-gift-tmp' : 'dist',
@@ -83,8 +85,9 @@ export default defineConfig(() => {
           }
         : {
             output: {
-              manualChunks: {
-                three: ['three'],
+              manualChunks(id) {
+                if (id.includes('/three/src/renderers/shaders/ShaderChunk/')) return 'shaders';
+                if (id.includes('/three/src/')) return 'three';
               },
             },
           },
